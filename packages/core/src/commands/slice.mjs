@@ -454,6 +454,13 @@ const WRITE = new Set([ 'admin', 'maintain', 'write' ])
 // Skipped and neutral checks don't block a merge, but they aren't CI that ran: one check must succeed.
 export const GREEN = new Set([ 'success', 'neutral', 'skipped' ])
 export const ciRan = (checks) => checks.some((c) => c.state === 'success')
+// One line on CI at a head, for cards.
+export function ciSummary(checks) {
+  if (!checks.length) return 'no CI yet'
+  const red = checks.filter((c) => !GREEN.has(c.state))
+  if (red.length) return `CI not green: ${red.map((c) => `${c.name} (${c.state})`).join(', ')}`
+  return ciRan(checks) ? `CI green (${checks.length} check(s))` : `no CI check succeeded (${checks.length} skipped or neutral)`
+}
 
 async function restack(ctx, github, n, s, slice) {
   const above = await loadSlice(ctx, github, n, s + 1)

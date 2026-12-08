@@ -601,7 +601,7 @@ test('the gate tells a test file that checks something from one that only runs c
     "assert.equal(add(1), 2)", "assert(ok)", "await expect(page.getByTestId('x')).toBeVisible()", "expect.soft(n).toBe(1)", "expect(n).not.toBe(0)", "await expect.poll(() => n).toBe(1)",
     "n.should.equal(1)", "should(n).equal(1)", "t.assert.ok(x)", "await assert.rejects(f())", "expect<number>(n).toBe(1)", "expectTypeOf(n).toBeNumber()",
     "import { equal, ok } from 'node:assert/strict'\nequal(add(1), 2)", "import { strict as a } from 'node:assert'\na.equal(add(1), 2)", "import { expect as e } from 'chai'\ne(n).to.equal(1)",
-    "const u = 'http://x'; expect(n).toBe(1)", "const r = /'/; expect(n).toBe(1)", "const r = /\"/\nexpect(n).toBe(1)", "s.replace(/[^']+/g, '')\nexpect(n).toBe(1)",
+    "const u = 'http://x'; expect(n).toBe(1)", "const r = /'/; expect(n).toBe(1)", "render(<div>Don't save</div>)\nexpect(n).toBe(1)", "const r = /\"/\nexpect(n).toBe(1)", "s.replace(/[^']+/g, '')\nexpect(n).toBe(1)",
     "import { test, expect as check } from '@playwright/test'\ntest('AC-1', () => check(n).toBe(1))", "import * as A from 'node:assert'\nA.equal(n, 1)", "expect<Array<number>>(n).toEqual([])", "const r = /a\\/\\//; expect(n).toBe(1)", "const u = `${base}//x`; expect(n).toBe(1)",
   ]) assert.ok(asserts(src), src)
   for (const src of [

@@ -143,7 +143,16 @@ function codeOnly(source) {
   let out = ''
   for (let i = 0; i < source.length; i++) {
     const c = source[i]
-    if (c === '\\') { out += source.slice(i, i + 2); i++ } else if (c === '/' && source[i + 1] === '/') { while (i < source.length && source[i] !== '\n') i++; out += '\n' } else if (c === '/' && source[i + 1] === '*') { const end = source.indexOf('*/', i + 2); i = end < 0 ? source.length : end + 1; out += ' ' } else if (c === '/' && REGEX_AFTER.test(out.slice(-40))) {
+    if (c === '\\') {
+      out += source.slice(i, i + 2); i++
+    } else if (c === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') i++
+      out += '\n'
+    } else if (c === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2)
+      i = end < 0 ? source.length : end + 1
+      out += ' '
+    } else if (c === '/' && REGEX_AFTER.test(out.slice(-40))) {
       let inClass = false
       for (i++; i < source.length && source[i] !== '\n' && (inClass || source[i] !== '/'); i++) {
         if (source[i] === '\\') i++
@@ -152,8 +161,10 @@ function codeOnly(source) {
       }
       out += '/r/'
     } else if (c === '"' || c === "'" || c === '`') {
-      for (i++; i < source.length && source[i] !== c; i++) if (source[i] === '\\') i++
+      // A quoted string ends at a newline too, so a stray apostrophe (JSX text such as "Don't") hides one line at most.
+      for (i++; i < source.length && source[i] !== c && (c === '`' || source[i] !== '\n'); i++) if (source[i] === '\\') i++
       out += `${c}${c}`
+      if (source[i] === '\n') out += '\n'
     } else out += c
   }
   return out
@@ -374,7 +385,7 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
           }
         }
         const failures = out.base.filter((b) => b.file === t)
-        if (failures.length && failures.every((b) => b.kind === 'import' && b.ok) && !asserts(readFileSync(join(dir, t), 'utf8'))) out.problems.push(`At base, ${t} fails only on importing what the slice adds, and nothing in the file itself checks a value (a call to assert, expect, should, or a function imported from an assertion module), so passing at head would only show the file loads. Add an assertion on what the slice builds.`)
+        if (failures.length && failures.every((b) => b.kind === 'import' && b.ok) && !asserts(readFileSync(join(dir, t), 'utf8'))) out.problems.push(`At base, ${t} fails only on importing what the slice adds, and nothing in the file itself checks a value (a call to assert, expect, should, or a function imported from an assertion module; checks inside a helper it imports aren't seen), so passing at head would only show the file loads. Add an assertion on what the slice builds.`)
       }
     }
   } finally {

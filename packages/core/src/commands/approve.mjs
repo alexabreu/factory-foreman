@@ -5,7 +5,7 @@ import { inert, setSection, updateBody, withDecisionsLine } from '../issue/secti
 import { statusLine } from '../issue/status.mjs'
 import { parseDraft } from '../steps/structure.mjs'
 import { loadSlice } from '../slices/state.mjs'
-import { GREEN, ciRan, finishMerge, mergeChecks, sliceNumber } from './slice.mjs'
+import { ciSummary, finishMerge, mergeChecks, sliceNumber } from './slice.mjs'
 import { confirm, requireTerminal } from '../approval/ask.mjs'
 import { loadIssue, requireStep, title, today } from './common.mjs'
 
@@ -99,7 +99,7 @@ async function approveSlice(ctx, which, { flags, argv }) {
   const approver = await github.viewer()
   if (!WRITE.has(await github.permission(approver))) throw new Refusal(`@${approver} needs write access to ${github.repo} to approve.`)
   const checks = await github.checksAt(sha)
-  const ci = !checks.length ? 'no CI yet' : checks.every((c) => GREEN.has(c.state)) ? (ciRan(checks) ? `CI green (${checks.length} check(s))` : `no CI check succeeded (${checks.length} skipped or neutral)`) : `CI not green: ${checks.filter((c) => !GREEN.has(c.state)).map((c) => `${c.name} (${c.state})`).join(', ')}`
+  const ci = ciSummary(checks)
   const summary = `Slice ${k} of #${n}: #${slice.pr} at ${short(sha)}, iteration ${iteration.k ?? slice.iterations.indexOf(iteration) + 1}, ${ci}. Read its diff and evidence first. Approving also merges it into ${slice.base.branch} once CI is green.`
   const how = await confirm(ctx, { flags, argv, bind: `slice-approval:${github.repo}:${n}:${k}:${slice.pr}:${sha}:${slice.base.branch}:${approver}`, summary, question: `Approve slice ${k} at ${short(sha)} as @${approver}?`, action: 'approve', expect: sha, actor: approver, no: 'Not approved.' })
   if (how.describe) return how.describe
