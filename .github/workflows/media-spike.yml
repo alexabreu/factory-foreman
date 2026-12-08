@@ -1,0 +1,82 @@
+# Media spike (D60): can the factory's App put a screenshot on an issue or PR so it renders,
+# with no backend and no assets branch? Runs here, in the central publisher repo (D62), and
+# writes to the sample repo only; each route posts one comment there as the App.
+# Runs only from main (the environment allows main only). Inputs reach scripts through env.
+# Remove once the spike has picked a route.
+name: factory-foreman media spike
+run-name: "media spike ${{ inputs.route }} on #${{ inputs.issue }}"
+on:
+  workflow_dispatch:
+    inputs:
+      route:
+        description: "uploads | release | draft-release | hidden-ref"
+        required: true
+      issue:
+        description: Issue or PR number in the sample repo to comment on
+        required: true
+permissions:
+  contents: read
+jobs:
+  spike:
+    runs-on: ubuntu-latest
+    environment: factory-foreman-publish
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.FF_APP_ID }}
+          private-key: ${{ secrets.FF_APP_PRIVATE_KEY }}
+          owner: alexabreu
+          repositories: alexabreu-factory-foreman-sample
+      - name: Try the route as the App
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          ROUTE: ${{ inputs.route }}
+          ISSUE: ${{ inputs.issue }}
+          REPO: alexabreu/alexabreu-factory-foreman-sample
+          RUN: ${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          [[ "$ISSUE" =~ ^[0-9]+$ ]] || { echo "issue must be a number"; exit 1; }
+          python3 - <<'PY'
+          import struct, zlib
+          raw = b''.join(b'\x00' + bytes((40, 110, 200)) * 160 for _ in range(90))
+          c = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+          open('shot.png', 'wb').write(b'\x89PNG\r\n\x1a\n' + c(b'IHDR', struct.pack('>IIBBBBB', 160, 90, 8, 2, 0, 0, 0)) + c(b'IDAT', zlib.compress(raw)) + c(b'IEND', b''))
+          PY
+          name="shot-$RUN.png"; cp shot.png "$name"
+          url=""
+          case "$ROUTE" in
+            uploads)
+              # The upload gh uses for --attach; S2 saw it refused for App tokens.
+              id=$(gh api "repos/$REPO" -q .id)
+              out=$(curl -sS -w '\nHTTP %{http_code}' -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: image/png" \
+                --data-binary @"$name" "https://uploads.github.com/user-attachments/assets?name=$name&content_type=image/png&repository_id=$id")
+              echo "$out"
+              url=$(sed -n 's/.*"href":"\([^"]*\)".*/\1/p' <<<"$out" | head -1)
+              ;;
+            release|draft-release)
+              tag="factory-foreman-media"; [[ "$ROUTE" == draft-release ]] && tag="factory-foreman-media-draft"
+              if ! gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then
+                flags=(--prerelease); [[ "$ROUTE" == draft-release ]] && flags=(--draft)
+                gh release create "$tag" -R "$REPO" "${flags[@]}" --title "factory-foreman media (spike)" --notes "Screenshots for factory-foreman records. Not a release." || exit 1
+              fi
+              gh release upload "$tag" -R "$REPO" "$name" || exit 1
+              url=$(gh api "repos/$REPO/releases" -q ".[] | select(.tag_name==\"$tag\") | .assets[] | select(.name==\"$name\") | .browser_download_url")
+              ;;
+            hidden-ref)
+              # A commit with no parent, kept by a ref outside refs/heads, so no branch appears.
+              blob=$(base64 -w0 "$name" | jq -Rs '{content: ., encoding: "base64"}' | gh api "repos/$REPO/git/blobs" --input - -q .sha) || exit 1
+              tree=$(jq -n --arg b "$blob" --arg p "$name" '{tree: [{path: $p, mode: "100644", type: "blob", sha: $b}]}' | gh api "repos/$REPO/git/trees" --input - -q .sha) || exit 1
+              commit=$(jq -n --arg t "$tree" '{message: "factory-foreman media", tree: $t, parents: []}' | gh api "repos/$REPO/git/commits" --input - -q .sha) || exit 1
+              gh api "repos/$REPO/git/refs" -f ref="refs/factory-foreman/media/$RUN" -f sha="$commit" -q .ref || exit 1
+              url="https://github.com/$REPO/blob/$commit/$name?raw=true"
+              ;;
+            *) echo "unknown route"; exit 1 ;;
+          esac
+          echo "URL: ${url:-none}"
+          [[ -n "$url" ]] || exit 1
+          body=$(printf 'Media spike, route `%s`, run %s, posted as the App.\n\n![%s screenshot](%s)\n' "$ROUTE" "$RUN" "$ROUTE" "$url")
+          cid=$(gh api "repos/$REPO/issues/$ISSUE/comments" -f body="$body" -q .id) || exit 1
+          echo "comment $cid"
+          gh api "repos/$REPO/issues/comments/$cid" -H "Accept: application/vnd.github.html+json" -q .body_html
