@@ -45,14 +45,29 @@ the body moves into the artifact the first time it's written. Approvals post und
 `gh` login, so a person's login only carries their own words, and an approval
 counts only when it comes from the person it names and they have write access.
 
-The App's files live in `~/.config/factory-foreman` (or `$FACTORY_FOREMAN_HOME`),
-never in a repository:
+The App's key never touches a developer's machine. It lives in one publisher
+repo, `alexabreu/factory-foreman` (built into the package, so a branch can't
+name another App), as the secret `FF_APP_PRIVATE_KEY` with the variable
+`FF_APP_ID`, in an environment `factory-foreman-publish` that allows
+deployments from `main` only, next to `.github/workflows/publish.yml`.
 
-- `app.json`: `{ "id": 123, "slug": "my-app", "bot": { "login": "my-app[bot]" } }`
-- `app.pem`: the App's private key, `chmod 600`
+A command queues the App's writes and publishes them in a batch whenever it
+next needs GitHub, and when it ends (even if it stopped part way; an
+interrupted command drops what's queued). It stores the batch as a commit with
+no parent under `refs/factory-foreman/publish/<id>/batch` in the target repo (no
+branch shows), with your own login, and dispatches the workflow, which posts as
+the App and stores the results under `.../result`. Each batch takes one
+workflow run, about a minute, and the command waits for it. Commands check
+what they post as they go, so a checkpoint takes about five runs: several
+minutes.
 
-The App needs Issues read and write, and must be installed on the target repo.
-Without it, factory writes are refused rather than posted as you.
+The workflow writes only the issue body, comments and issue artifacts, only for
+someone who can write to the target repo, and each batch only once. Starting it
+needs write access to the publisher repo, so today only its owner can publish.
+Anyone who can push to the publisher's `main` can change the workflow that
+holds the key, so protect `main` there with required reviews.
+The App needs Contents, Issues and Pull requests read and write, and must be
+installed on the target repo.
 
 ## Reviews
 

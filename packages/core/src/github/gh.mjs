@@ -1,16 +1,16 @@
 // Every GitHub call goes through `gh`, one function per call, so a change in
 // gh (issue artifacts are still preview) is fixed in one place.
 //
-// Each write says who it is: `app` posts as the factory's App with an
-// installation token, `user` posts as the developer's own gh login.
+// Each write says who it is: `app` is queued for the publish workflow, which
+// posts as the factory's App (publish.mjs); `user` posts as this gh login (the
+// developer's, or the App's own inside the publish workflow).
 import { execFile } from 'node:child_process'
 import { Refusal } from '../errors.mjs'
 
 export function ghRunner({ bin = 'gh', env = process.env, cwd } = {}) {
-  return (args, { input, token } = {}) => new Promise((resolve, reject) => {
+  return (args, { input, timeout = 0 } = {}) => new Promise((resolve, reject) => {
     const childEnv = { ...env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' }
-    if (token) { childEnv.GH_TOKEN = token; delete childEnv.GITHUB_TOKEN }
-    const child = execFile(bin, args, { env: childEnv, cwd, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' }, (error, stdout, stderr) => {
+    const child = execFile(bin, args, { env: childEnv, cwd, timeout, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' }, (error, stdout, stderr) => {
       if (error) {
         if (error.code === 'ENOENT') return reject(new Refusal('gh is not installed. Install it from https://cli.github.com and run gh auth login.'))
         const failure = new Error(`gh ${args.slice(0, 3).join(' ')} failed: ${(stderr || error.message).trim()}`)
@@ -26,14 +26,13 @@ export function ghRunner({ bin = 'gh', env = process.env, cwd } = {}) {
 
 const json = (text) => (text.trim() ? JSON.parse(text) : null)
 
-export function createGitHub({ repo, run, appToken, botLogin }) {
-  const as = async (who) => {
-    if (who === 'user') return {}
-    if (!appToken) throw new Refusal('No GitHub App is set up for factory-foreman. Put app.json and app.pem in ~/.config/factory-foreman (see the README).')
-    const token = await appToken(repo)
-    // Never fall through to the developer's own login.
-    if (!token) throw new Error('The GitHub App returned no installation token.')
-    return { token }
+export function createGitHub({ repo, run: gh, publish = null, botLogin }) {
+  // Every call publishes the App's queued writes first, so GitHub sees writes and reads in order.
+  const run = async (args, options) => { if (publish) await publish.flush(); return gh(args, options) }
+  // An App write is queued; it never falls through to the developer's own login.
+  const app = (op) => {
+    if (!publish) throw new Refusal('No publisher is set up for factory-foreman.')
+    return publish.enqueue(op)
   }
   const R = [ '-R', repo ]
   let viewer
@@ -159,13 +158,20 @@ export function createGitHub({ repo, run, appToken, botLogin }) {
       }
     },
 
-    // Fails early, before anything is posted, when the App can't write here.
+    // Fails early, before anything is posted, when this login can't publish as the App.
     async appReady() {
-      await as('app')
+      if (!publish || !botLogin) throw new Refusal('No publisher is set up for factory-foreman.')
+      if (!(await publish.canDispatch())) throw new Refusal(`Publishing as the App starts a workflow in ${publish.publisher.repo}, which needs write access there; @${await this.viewer()} doesn't have it. Ask its owner.`)
+    },
+
+    // Publishes the App's queued writes; the CLI calls it when a command ends.
+    async flush() {
+      if (publish) await publish.flush()
     },
 
     async setBody(n, body, who = 'app') {
-      await run([ 'issue', 'edit', String(n), ...R, '--body-file', '-' ], { input: body, ...(await as(who)) })
+      if (who === 'app') { app({ op: 'set-body', issue: n, body }); return }
+      await run([ 'issue', 'edit', String(n), ...R, '--body-file', '-' ], { input: body })
     },
 
     async comments(n) {
@@ -174,7 +180,8 @@ export function createGitHub({ repo, run, appToken, botLogin }) {
     },
 
     async comment(n, body, who) {
-      const out = json(await run([ 'api', '-X', 'POST', `repos/${repo}/issues/${n}/comments`, '--input', '-' ], { input: JSON.stringify({ body }), ...(await as(who)) }))
+      if (who === 'app') { app({ op: 'comment', issue: n, body }); return }
+      const out = json(await run([ 'api', '-X', 'POST', `repos/${repo}/issues/${n}/comments`, '--input', '-' ], { input: JSON.stringify({ body }) }))
       return { id: out?.id, url: out?.html_url }
     },
 
@@ -189,8 +196,16 @@ export function createGitHub({ repo, run, appToken, botLogin }) {
       return { number: out?.number ?? number, name: out?.name, versions }
     },
 
+    // A new artifact's number is needed at once, so this publishes what's queued.
     async createArtifact(n, name, body, who = 'app') {
-      const out = await run([ 'issue', 'artifact', 'create', String(n), ...R, '--name', name, '--body-file', '-' ], { input: body, ...(await as(who)) })
+      if (who === 'app') {
+        const created = app({ op: 'create-artifact', issue: n, name, body })
+        await publish.flush()
+        const number = (await created)?.artifact
+        if (!Number.isInteger(number)) throw new Error(`Published the ${name} artifact on #${n} but the publish run didn't report its number.`)
+        return number
+      }
+      const out = await run([ 'issue', 'artifact', 'create', String(n), ...R, '--name', name, '--body-file', '-' ], { input: body })
       const number = Number(out.match(/\/artifacts\/(\d+)/)?.[1])
       if (number) return number
       const found = (await this.artifacts(n)).filter((a) => a.name === name).sort((a, b) => b.number - a.number)[0]
@@ -199,7 +214,8 @@ export function createGitHub({ repo, run, appToken, botLogin }) {
     },
 
     async editArtifact(n, number, body, who = 'app') {
-      await run([ 'issue', 'artifact', 'edit', String(n), String(number), ...R, '--body-file', '-' ], { input: body, ...(await as(who)) })
+      if (who === 'app') { app({ op: 'edit-artifact', issue: n, artifact: number, body }); return }
+      await run([ 'issue', 'artifact', 'edit', String(n), String(number), ...R, '--body-file', '-' ], { input: body })
     },
   }
 }
