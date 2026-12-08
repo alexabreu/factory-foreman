@@ -9,7 +9,9 @@
 // crash, a page that won't load) means the test doesn't test the slice.
 // At head the runner must exit 0, and every frozen file and every owned AC
 // must have a passing test. The gate proves the tests fail before and pass
-// after; whether they assert enough is the reviewers' call.
+// after; whether they assert enough is the reviewers' call. One floor: a file
+// that fails at base only on importing what the slice adds must assert
+// something, or passing at head would only show the file loads.
 //
 // Each side is checked out into a fresh temporary folder outside the repo
 // with a temporary index (only reading .git, so it works where .git is
@@ -132,6 +134,54 @@ function sections(message) {
 const FOUND = /locator resolved to (?!0 elements)|^\s*Received(?: string| value)?:\s*(?!<element\(s\) not found>)\S/m
 const ASSERTION_TYPE = /^(?:\w*AssertionError|expect\.\w+)$/
 const ASSERTION_LINE = /^(?:\w*AssertionError\b|Error: expect\(|expect\(|Error: Timed out \d+ms waiting for expect\()/
+
+// A test file's code with comments dropped and string, template and regex literals emptied,
+// so none can pose as a check or hide one. A slash starts a regex where a value is expected:
+// at the start, after an operator or opening bracket, or after return.
+const REGEX_AFTER = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\breturn|\btypeof)\s*$/
+function codeOnly(source) {
+  let out = ''
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i]
+    if (c === '\\') { out += source.slice(i, i + 2); i++ } else if (c === '/' && source[i + 1] === '/') { while (i < source.length && source[i] !== '\n') i++; out += '\n' } else if (c === '/' && source[i + 1] === '*') { const end = source.indexOf('*/', i + 2); i = end < 0 ? source.length : end + 1; out += ' ' } else if (c === '/' && REGEX_AFTER.test(out.slice(-40))) {
+      let inClass = false
+      for (i++; i < source.length && source[i] !== '\n' && (inClass || source[i] !== '/'); i++) {
+        if (source[i] === '\\') i++
+        else if (source[i] === '[') inClass = true
+        else if (source[i] === ']') inClass = false
+      }
+      out += '/r/'
+    } else if (c === '"' || c === "'" || c === '`') {
+      for (i++; i < source.length && source[i] !== c; i++) if (source[i] === '\\') i++
+      out += `${c}${c}`
+    } else out += c
+  }
+  return out
+}
+// Modules whose every export checks values, and test frameworks whose checking exports are named.
+const ASSERT_MODULES = /^(?:node:)?assert(?:\/strict)?$|^(?:chai|should)$/
+const FRAMEWORKS = /^(?:vitest|@playwright\/test|@jest\/globals|expect)$/
+const CHECKS = new Set([ 'assert', 'expect', 'expectTypeOf', 'should' ])
+// Calls that count or plan assertions without checking a value themselves.
+const NOT_A_CHECK = /\bconsole\s*\.\s*assert\b|\bexpect\s*\.\s*(?:assertions|hasAssertions)\s*\(/g
+// The local names an import binds: [imported, local] pairs, a default or namespace as ['*', local].
+const bindings = (what) => what.replace(/\btype\s+/g, '').split(/[{},]/).map((w) => w.trim()).filter(Boolean)
+  .map((w) => { const [ a, b = a ] = w.replace(/^\*\s*as\s+/, '* as ').split(/\s+as\s+/); return w.startsWith('*') ? [ '*', b ] : [ a, b ] })
+// Whether a test file checks anything: a call to assert, expect (Playwright, Vitest, Jest) or
+// should, or to a name imported from an assertion module. A floor, not proof: checks inside a
+// helper the file imports aren't seen.
+export function asserts(source) {
+  const code = codeOnly(source).replace(NOT_A_CHECK, '')
+  const names = new Set(CHECKS)
+  for (const [ , what, from ] of source.matchAll(/\bimport\s+([\w$\s{},*]+?)\s+from\s*['"]([^'"\n]+)['"]/g)) {
+    const all = ASSERT_MODULES.test(from)
+    if (!all && !FRAMEWORKS.test(from)) continue
+    for (const [ imported, local ] of bindings(what)) if (/^[A-Za-z_$][\w$]*$/.test(local) && (all || CHECKS.has(imported))) names.add(local)
+  }
+  const escaped = [ ...names ].map((n) => n.replace(/\$/g, '\\$'))
+  const call = new RegExp(String.raw`(?<![\w$])(?:${escaped.join('|')})\s*(?:\.\s*[\w$]+\s*)*(?:<[^()]*?>\s*)?\(|\.should\s*\.`)
+  return call.test(code)
+}
 
 const noExt = (p) => p.replace(/\.[cm]?[jt]sx?$/, '')
 
@@ -323,6 +373,8 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
             if (!why.ok) out.problems.push(`At base, "${c.name}" ${why.why}.`)
           }
         }
+        const failures = out.base.filter((b) => b.file === t)
+        if (failures.length && failures.every((b) => b.kind === 'import' && b.ok) && !asserts(readFileSync(join(dir, t), 'utf8'))) out.problems.push(`At base, ${t} fails only on importing what the slice adds, and nothing in the file itself checks a value (a call to assert, expect, should, or a function imported from an assertion module), so passing at head would only show the file loads. Add an assertion on what the slice builds.`)
       }
     }
   } finally {

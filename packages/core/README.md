@@ -282,7 +282,7 @@ The AC tests' files and runner have no defaults, since they're each repo's own;
     "show": { "files": ["show/**/*.json"] }
   },
   "checks": { "tiers": { "slice": [ { "name": "types", "run": ["npx", "tsc", "--noEmit"], "when": "changed:src/**" } ] } },
-  "preview": { "start": ["npm", "run", "dev"], "url": "http://localhost:5173" }
+  "preview": { "start": ["npm", "run", "dev", "--", "--port", "5174", "--strictPort"], "url": "http://localhost:5174" }
 }
 ```
 
