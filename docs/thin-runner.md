@@ -211,7 +211,7 @@ carry their session ids.
 | **Design** | Approach and the rejected option, contracts and signatures, code to reuse, slices with demo contracts; wireframe images attached | Each `publish design` / `revise design` | The same: "Changed since vN" with what each change touches (criteria, merged slices, tests, slices to come), then the snapshot; changed wireframes attached again | `design.v<N>.md`, same rule |
 | **Decisions** | Every decision in the attention-item shape (question, options, recommendation and why, answer, who, when); reopenings supersede and link | As each decision is made | Append-only rows; a superseded row is marked and links to its replacement | None; derived from the committed ledger events |
 | **Changelog** | One entry per published version or revision: what changed, why, and which slices it touches | On every publish | Append-only; each entry links the two artifact versions it compares | None; built from the committed snapshots and decisions |
-| **Slice k** (new, one per slice) | The slice's **evidence history**: its criteria, demo contract, PR, red-at-base and green-at-head results, finding outcomes, changes to earlier slices, approval and merge, and for every publish the **before/after screenshots, the recording and the visual delta**, attached | When the slice is published (each publish appends that build's evidence), approved and merged | Each publish appends a dated entry with that build's media; the artifact's version history keeps every build | `slices/<k>.json` (media on the assets branch) |
+| **Slice k** (new, one per slice) | The slice's **evidence history**: its criteria, demo contract, PR, red-at-base and green-at-head results, finding outcomes, changes to earlier slices, approval and merge, and for every publish the **before/after screenshots, the recording and the visual delta**, attached | When the slice is published (each publish appends that build's evidence), approved and merged | Each publish appends a dated entry with that build's media; the artifact's version history keeps every build | `slices/<k>.json` (media in a hidden ref) |
 | **Verification** (new) | The feature review: a met / unmet / deferred verdict per criterion with evidence, the exploratory pass's findings, and the final before/after of the whole feature, attached | When the feature PR opens, and again if it changes | A new version per review | `verification.v<N>.md` |
 | **Ledger** (new) | The full event log, with provenance on every event | When the feature closes | One version per export | `ledger.jsonl` (transcripts stay local) |
 
@@ -235,21 +235,16 @@ so a project board can show them.
 `ledger.jsonl` (events, including captured approvals), `slices/<k>.json`, `verification.v<N>.md`. Each file kind has a
 JSON Schema in the package, which the workflow validates against; writing the schemas is part of M1.
 
-**How media gets to the issue and the PR.** The expected route is **native media in the issue artifact**: issue
-artifacts show images and video, and `gh issue artifact create` and `edit` take `--attach <image or video>` (an edit
-with only `--attach` appends as a new version). Spike S6 first checks how artifacts accept images and video
-programmatically with the App's token in the publish workflow.
+**How media gets to the issue and the PR (D66).** The App can't upload native attachments (spikes S2, S6 and the
+8 Dec spike), so media is stored in the repo itself, out of sight:
 
-1. **Getting the files to the workflow:** the CLI pushes screenshots, recordings and visual deltas with the
-   developer's login to the media-only branch `factory-foreman-assets/<n>` (the prototype already does this, in
-   `src/assets/publish.mjs`). That branch is transport only and is never merged; the trail records each file's hash
-   and the pinned commit. No media is on the trail branch, and none merges into base.
-2. **On the issue:** the publish workflow reads the files at that commit and attaches them natively to the slice's
-   issue artifact.
-3. **On the PR:** the slice PR body embeds the same media, linking the attachment URLs if they're viewable from a
-   PR, since GitHub has no documented REST API for uploading attachments to a PR.
-4. **Fallback, only if native attachment fails in S6:** the issue artifact and the PR body embed the pinned
-   assets-branch URLs instead.
+1. **Storing the files:** the CLI pushes screenshots, recordings and visual deltas with the developer's login as a
+   commit with no parent, kept by the hidden ref `refs/factory-foreman/media/<n>/<commit>` (in
+   `src/assets/publish.mjs`). No branch, tag or release shows it, and it's never merged; the trail records each
+   file's hash and the pinned commit.
+2. **On the issue and the PR:** the slice's issue artifact and the PR body, posted by the App, embed each file by its
+   `github.com/<repo>/blob/<commit>/<path>?raw=true` URL. Those render in a public repo signed out and in a private
+   repo for signed-in members.
 
 Workflow-dispatch inputs are short strings, so media never goes through them.
 
@@ -631,7 +626,7 @@ Spikes (S) and evals (Ev) come before rewrites; deletions come after their repla
 | P | **Prompts**: implementer brief; clarifying protocol; evidence bar, synthesis and finding outcomes; per-criterion feature verdict; SKILL.md trimmed. Then merge PR #12 with these | Precision up and recall not down against the baseline | 2 days |
 | M1 | **Stacks and the trail**: setup (environment, App install, CODEOWNERS); the publish workflow and the trail-branch schemas; `start`; slice branches through `gh stack` and PRs opened by the App, merged by the person on GitHub; `publish` and `revise` with deltas and drafted reasons; feed-forward notes and proposals in the ledger; demo contracts; the `ready` hook and question; guard records instead of denying; tickets and restack deleted | A sample feature goes through Shape, Design, two slices and one Design revision, with every step in the trail | 3–4 days |
 | First real feature | The first real feature after M1, ideally one that revises its Design | What hurts decides M2 and M3 | — |
-| M2 | **Evidence**: the local agent-browser capture (base and head, screenshots, recording, visual delta) pushed to the assets branch and attached to the slice's issue artifact and PR by the publish workflow; the Verification artifact; green-at-head from the repo CI's report or the trail; the optional AC-check job; feature PR with the verdict and plan history | A reviewer sees each criterion pass and the before/after without leaving the PR | 2–3 days |
+| M2 | **Evidence**: the local agent-browser capture (base and head, screenshots, recording, visual delta) pushed to a hidden ref and attached to the slice's issue artifact and PR by the publish workflow; the Verification artifact; green-at-head from the repo CI's report or the trail; the optional AC-check job; feature PR with the verdict and plan history | A reviewer sees each criterion pass and the before/after without leaving the PR | 2–3 days |
 | M3 | **Trail on GitHub and sync**: Decisions and Changelog as they happen; provenance capture and footers; `sync` with ETags; `resume` and `doctor` | A GitHub comment shows up in the next session as a finding; every record shows its provenance | 2–3 days |
 | M4 | **Profiles and polish**: profile-web-components; templates with the publish check; OpenSpec archive; cost budgets. The App merging slices after a recorded answer only if real use asked for it (ruleset with bypass, patch-id matching) | A second repo extends the profile and gets its standards and demos | 2–3 days |
 
@@ -648,7 +643,7 @@ Spikes:
 - **S5:** an OpenSpec delta for a real Design revision.
 - **S6:** media on the issue and PR: first, how issue artifacts accept images and video programmatically (the API
   behind `gh issue artifact --attach`) with the App's token in the publish workflow; then whether the attachment URLs
-  embed in a PR body; the assets-branch links only as a fallback.
+  embed in a PR body. Done 8 Dec: the App can't upload attachments, so media goes to a hidden ref (D66).
 
 About 3 weeks to M1 through M4, including spikes and evals, with no scheduled pilot. The first real feature after M1
 is the test; which one is to be chosen, and the flight-components feature considered earlier isn't it for now.

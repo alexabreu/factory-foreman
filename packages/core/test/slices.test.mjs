@@ -792,12 +792,14 @@ test('slice iterate publishes evidence under slices/<n>/iter-<k>/ and links it p
   assert.deepEqual(seen, [ 'node run-ac.mjs e2e/AC-1.ac.mjs' ])
   const commit7 = it.iteration.evidence
   assert.ok(commit7)
-  assert.equal(origin('ls-tree', '-r', '--name-only', 'refs/heads/factory-foreman-assets/7'), 'slices/1/iter-1/recorder-run.webm\nslices/1/iter-1/shots-after.png')
+  assert.equal(origin('rev-parse', `refs/factory-foreman/media/7/${commit7}`), commit7)
+  assert.equal(origin('ls-tree', '-r', '--name-only', commit7), 'slices/1/iter-1/recorder-run.webm\nslices/1/iter-1/shots-after.png')
+  assert.equal(origin('for-each-ref', 'refs/heads/factory-foreman-assets'), '')
   // Collected from the gate's head checkout ("b"), before it was removed.
   assert.equal(origin('show', `${commit7}:slices/1/iter-1/recorder-run.webm`), 'video from b')
   const pr = [ ...world.issues.values() ].find((i) => i.pr?.head === 'factory-foreman/7-slice-1')
   const comment = pr.comments.at(-1).body
-  assert.match(comment, /\*\*Evidence\*\* \(pinned at [0-9a-f]{7} on factory-foreman-assets\/7\)/)
+  assert.match(comment, /\*\*Evidence\*\* \(pinned at [0-9a-f]{7}\)/)
   assert.ok(comment.includes(`[AC-1 run](https://github.com/owner/sandbox/blob/${commit7}/slices/1/iter-1/recorder-run.webm?raw=true)`), comment)
   assert.ok(comment.includes(`![AC-1 after](https://github.com/owner/sandbox/blob/${commit7}/slices/1/iter-1/shots-after.png?raw=true)`), comment)
   // A provider that isn't ok stops the iteration before anything is pushed.
@@ -818,23 +820,23 @@ test('core holds no test framework: no Playwright imports or names in its source
   }
 })
 
-test('publishing keeps every other folder: iterations add up, design/ stays, an unchanged tree reuses its commit', async () => {
+test('each publish is its own parentless commit, kept by a hidden ref named after it, holding only its folder', async () => {
   const f = await feature()
   const { ana, origin } = f
-  const { publishAssets } = await import('../src/assets/publish.mjs')
+  const { publishMedia } = await import('../src/assets/publish.mjs')
   const ctx = ana.ctx()
   const file = (name, text) => { const p = join(ana.cwd, '..', `${name}-${Date.now()}-${Math.random()}`); writeFileSync(p, text); return p }
-  const one = await publishAssets(ctx, { n: 7, folder: 'design', files: [ { name: 'AC-1.png', path: file('a', 'wire') } ], message: 'w', what: 'w' })
-  const two = await publishAssets(ctx, { n: 7, folder: 'slices/1/iter-1', files: [ { name: 'shot.png', path: file('b', 's1') } ], message: 'e1', what: 'e' })
-  const three = await publishAssets(ctx, { n: 7, folder: 'slices/1/iter-2', files: [ { name: 'shot.png', path: file('c', 's2') } ], message: 'e2', what: 'e' })
-  assert.equal(origin('ls-tree', '-r', '--name-only', three.commit), 'design/AC-1.png\nslices/1/iter-1/shot.png\nslices/1/iter-2/shot.png')
-  assert.equal(origin('log', '--format=%P', '-1', three.commit), two.commit)
-  assert.equal(origin('log', '--format=%P', '-1', two.commit), one.commit)
-  assert.match(origin('log', '--format=%s', '-1', three.commit), /\[skip ci\]$/)
-  const again = await publishAssets(ctx, { n: 7, folder: 'slices/1/iter-2', files: [ { name: 'shot.png', path: file('d', 's2') } ], message: 'e2', what: 'e' })
-  assert.equal(again.commit, three.commit)
-  await assert.rejects(publishAssets(ctx, { n: 7, folder: 'x', files: [ { name: 'a.png', path: file('e', '1') }, { name: 'a.png', path: file('f', '2') } ], message: 'm', what: 'w' }), /both called a\.png/)
-  await assert.rejects(publishAssets(ctx, { n: 7, folder: 'x', files: [ { name: '..', path: file('g', '1') } ], message: 'm', what: 'w' }), /isn't a plain file name/)
+  const one = await publishMedia(ctx, { n: 7, folder: 'design', files: [ { name: 'AC-1.png', path: file('a', 'wire') } ], message: 'w', what: 'w' })
+  const two = await publishMedia(ctx, { n: 7, folder: 'slices/1/iter-1', files: [ { name: 'shot.png', path: file('b', 's1') } ], message: 'e1', what: 'e' })
+  assert.equal(one.ref, `refs/factory-foreman/media/7/${one.commit}`)
+  assert.equal(origin('for-each-ref', '--format=%(refname) %(objectname)', 'refs/factory-foreman/media/7'), [ one, two ].map((p) => `${p.ref} ${p.commit}`).sort().join('\n'))
+  assert.equal(origin('ls-tree', '-r', '--name-only', two.commit), 'slices/1/iter-1/shot.png')
+  assert.equal(origin('log', '--format=%P', '-1', two.commit), '')
+  assert.doesNotMatch(origin('for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/tags'), /assets|media/)
+  assert.equal(two.url('shot.png'), `https://github.com/owner/sandbox/blob/${two.commit}/slices/1/iter-1/shot.png?raw=true`)
+  await assert.rejects(publishMedia(ctx, { n: 7, folder: 'x/../y', files: [ { name: 'a.png', path: file('h', '1') } ], message: 'm', what: 'w' }), /isn't a plain folder path/)
+  await assert.rejects(publishMedia(ctx, { n: 7, folder: 'x', files: [ { name: 'a.png', path: file('e', '1') }, { name: 'a.png', path: file('f', '2') } ], message: 'm', what: 'w' }), /both called a\.png/)
+  await assert.rejects(publishMedia(ctx, { n: 7, folder: 'x', files: [ { name: '..', path: file('g', '1') } ], message: 'm', what: 'w' }), /isn't a plain file name/)
 })
 
 test('the agent-browser provider replays at base and head from checkouts: base trouble is evidence, a head failure isn\'t ok', async () => {
@@ -886,18 +888,19 @@ test('a retried iteration reuses the evidence it already published when only the
   await reviewed(ana, 1)
   // The same screenshot on the retry (reuse checks the bytes).
   const shots = { name: 'shots', collect: ({ out }) => { writeFileSync(join(out, 'after.png'), 'png'); return { ok: true, files: [ { path: join(out, 'after.png'), name: 'after.png', kind: 'image', label: 'AC-1 after' } ], links: [], summary: '1 screenshot' } } }
-  const { publishAssets } = await import('../src/assets/publish.mjs')
+  const { publishMedia } = await import('../src/assets/publish.mjs')
   let published = 0
-  const runIt = (...a) => main(a, () => ({ ...ana.ctx(), loadProviders: async () => [ shots ], publishAssets: (...x) => { published++; return publishAssets(...x) } }))
-  // The slice push fails once (the evidence goes from the assets repo, so it isn't affected).
+  const runIt = (...a) => main(a, () => ({ ...ana.ctx(), loadProviders: async () => [ shots ], publishMedia: (...x) => { published++; return publishMedia(...x) } }))
+  // The slice push fails once (the evidence goes from the media repo, so it isn't affected).
   const flag = join(ana.cwd, '..', `fail-push-${Date.now()}`)
   writeFileSync(flag, '1')
   writeFileSync(join(ana.cwd, '.git', 'hooks', 'pre-push'), `#!/bin/sh\n[ -f "${flag}" ] && { rm -f "${flag}"; echo "network down" >&2; exit 1; }\nexit 0\n`, { mode: 0o755 })
   assert.equal((await runIt('slice', 'iterate', '1')).code, 2)
   assert.equal(published, 1)
-  const first = origin('rev-parse', 'refs/heads/factory-foreman-assets/7')
+  const first = origin('for-each-ref', '--format=%(objectname)', 'refs/factory-foreman/media/7')
+  assert.match(first, /^[0-9a-f]{40}$/)
   const it = JSON.parse(ok(await runIt('slice', 'iterate', '1', '--json')).out)
   assert.equal(published, 1)
   assert.equal(it.iteration.evidence, first)
-  assert.equal(origin('rev-parse', 'refs/heads/factory-foreman-assets/7'), first)
+  assert.equal(origin('for-each-ref', '--format=%(objectname)', 'refs/factory-foreman/media/7'), first)
 })

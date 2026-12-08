@@ -63,8 +63,8 @@ before the review:
    `AC-1-empty.html`.
 4. Keep each page short (a screenful) and show only what the AC needs.
 5. Run `factory-foreman wireframes design`. It renders each page to PNG with
-   agent-browser, commits the pages and images to the assets-only branch
-   `factory-foreman-assets/<n>` without touching the checkout, pushes it, and
+   agent-browser, commits the pages and images to a hidden ref,
+   `refs/factory-foreman/media/<n>/<commit>`, without touching the checkout, pushes it, and
    writes the draft's Wireframes section with each image pinned to that commit.
    Run it again after changing a page. It never writes to the repo's `.git`,
    and it pushes, so it needs network access. In Codex it checks the pages,

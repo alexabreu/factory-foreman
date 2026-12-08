@@ -23,8 +23,9 @@ const WIREFRAME_ALT = /^(AC-\d+) ([a-z][a-z0-9-]*), sha256:([0-9a-f]{64})$/
 const PINNED = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/blob\/([0-9a-f]{40})\/(\S+?)\?raw=true$/
 // Anything that shows an image or media: only pinned wireframes may.
 const ANY_IMAGE = /!\[|<\s*(?:img|picture|source|svg|image|video|audio|object|embed|iframe)\b/gi
-// Where a wireframe of an AC in a state sits in the assets commit.
-export const wireframePath = (id, state) => `design/${id}${state === 'normal' ? '' : `-${state}`}.png`
+// Where wireframes sit in their media commit, and where one of an AC in a state does.
+export const WIREFRAME_FOLDER = 'design'
+export const wireframePath = (id, state) => `${WIREFRAME_FOLDER}/${id}${state === 'normal' ? '' : `-${state}`}.png`
 
 export const REQUIRED_SECTIONS = {
   shape: [ 'Problem', "Who it's for", 'Out of scope', 'Acceptance criteria' ],

@@ -140,20 +140,7 @@ async function post(ctx, { step, file: given, amend: amending }) {
     }
   }
 
-  // 1b. Tag each assets commit the posted version pins, so its images stay
-  // reachable if the assets branch is ever deleted. Only posted versions get
-  // tags; a rerender nobody checkpoints leaves none. It runs once the version
-  // is in the artifact, so a later failure can't skip it, and a failure here
-  // is reported, not fatal, with the command that makes the tag by hand.
   const warnings = []
-  for (const commit of new Set(draft.wireframes.map((w) => w.commit).filter(Boolean))) {
-    const tag = `factory-foreman-assets/${n}/${commit.slice(0, 12)}`
-    try {
-      await github.ensureTag(tag, commit)
-    } catch (error) {
-      warnings.push(`Couldn't tag the wireframes commit ${commit.slice(0, 12)}: ${error.message}. Without the tag its images go if the assets branch is deleted; create it with: gh api -X POST repos/${github.repo}/git/refs -f ref=refs/tags/${tag} -f sha=${commit}`)
-    }
-  }
 
   // 2. The changelog artifact, one full entry per version.
   const asked = entriesSince(readLog(ctx.stateDir()), info.latest?.at, step).filter((e) => e.confirmed && e.kind === 'question')

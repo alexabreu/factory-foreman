@@ -1,15 +1,18 @@
-// Publishes files to the issue's assets-only branch, factory-foreman-assets/<n>:
-// wireframes under design/, slice evidence under slices/<n>/iter-<k>/. Each
-// publish is one commit, by the developer, on top of the branch's last one, with
-// one folder replaced and the rest kept. It's built and pushed from a bare repo
-// of its own in the ignored state folder, so nothing is written to the target's
-// .git (read-only in Codex's sandbox) and the issue branch never carries assets.
-// Links pin the commit, so what a version or iteration shows never changes.
+// Publishes media (wireframes under design/, slice evidence under
+// slices/<n>/iter-<k>/) to a hidden ref of the issue's repo (D66): each publish is
+// one commit with no parent, holding only that folder, kept by
+// refs/factory-foreman/media/<n>/<commit>. No branch, tag or release shows it, the
+// issue branch never carries it, and the ref keeps it reachable for good. The
+// commit is the developer's, pushed with their own git credentials, like the
+// batches the App publishes from (D21); the App only posts the links. It's built
+// and pushed from a bare repo of its own in the ignored state folder, so nothing is
+// written to the target's .git (read-only in Codex's sandbox). Links pin the
+// commit, so what a version or iteration shows never changes.
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Refusal } from '../errors.mjs'
 
-export const assetsBranch = (n) => `factory-foreman-assets/${n}`
+export const mediaRef = (n, commit) => `refs/factory-foreman/media/${n}/${commit}`
 export const pinnedUrl = (repo, commit, path) => `https://github.com/${repo}/blob/${commit}/${path.split('/').map(encodeURIComponent).join('/')}?raw=true`
 
 async function git(ctx, args, what, opts = {}) {
@@ -21,14 +24,14 @@ async function git(ctx, args, what, opts = {}) {
   return result.stdout.trim()
 }
 
-// Config entries the target has and the assets repo wouldn't (its own file, its
+// Config entries the target has and the media repo wouldn't (its own file, its
 // includes, includeIf blocks that match only the target), as GIT_CONFIG_*
-// environment variables for git in the assets repo, so no secret shows in a
+// environment variables for git in the media repo, so no secret shows in a
 // process list.
 const KEYS = '^(core\\.sshcommand|credential\\..*|http\\..*|url\\..*|user\\.signingkey|gpg\\..*|commit\\.gpgsign)$'
-export async function carriedConfig(ctx, assetsDir) {
+export async function carriedConfig(ctx, mediaDir) {
   const entries = async (args) => (await ctx.exec([ 'git', ...args, 'config', '--includes', '--null', '--get-regexp', KEYS ])).stdout.split('\0').filter(Boolean)
-  const theirs = await entries([ '--git-dir', assetsDir ])
+  const theirs = await entries([ '--git-dir', mediaDir ])
   const carried = []
   for (const entry of await entries([])) {
     const i = theirs.indexOf(entry)
@@ -39,18 +42,15 @@ export async function carriedConfig(ctx, assetsDir) {
   return env
 }
 
-// Writes a folder's tree inside a tree: nested folders are replaced level by level.
-async function withFolder(a, ctx, mktree, parentTree, parts, leaf) {
-  const [ head, ...rest ] = parts
-  const entries = parentTree ? (await a([ 'ls-tree', parentTree ], 'Reading the last assets commit')).split('\n').filter(Boolean) : []
-  const kept = entries.filter((l) => !l.endsWith(`\t${head}`))
-  const existing = entries.find((l) => l.endsWith(`\t${head}`) && l.includes(' tree '))?.split(/\s/)[2] ?? null
-  const child = rest.length ? await withFolder(a, ctx, mktree, existing, rest, leaf) : leaf
-  return mktree([ ...kept, `040000 tree ${child}\t${head}` ])
+// A tree holding `leaf` at the folder's path: design, or slices/2/iter-1.
+async function nested(mktree, parts, leaf) {
+  let tree = leaf
+  for (const part of [ ...parts ].reverse()) tree = await mktree([ `040000 tree ${tree}\t${part}` ])
+  return tree
 }
 
 // files: [{ name, path }] (name is the file's name inside `folder`).
-export async function publishAssets(ctx, { n, folder, files, message, what }) {
+export async function publishMedia(ctx, { n, folder, files, message, what }) {
   const url = await git(ctx, [ 'remote', 'get-url', '--push', 'origin' ], 'Reading the origin remote')
   const repo = ctx.github().repo
   // The repo origin names, before any insteadOf rewrite of where it goes.
@@ -61,22 +61,14 @@ export async function publishAssets(ctx, { n, folder, files, message, what }) {
   const config = async (key) => (await ctx.exec([ 'git', 'config', key ])).stdout.trim()
   const author = { name: await config('user.name'), email: await config('user.email') }
   if (!author.name || !author.email) throw new Refusal(`Set your git user.name and user.email: the commit of ${what} is yours.`)
-  const assetsDir = join(dirname(ctx.stateDir()), 'assets.git')
-  if (!existsSync(join(assetsDir, 'HEAD'))) await git(ctx, [ 'init', '--quiet', '--bare', assetsDir ], 'Creating the assets repo')
-  const configEnv = await carriedConfig(ctx, assetsDir)
+  const mediaDir = join(dirname(ctx.stateDir()), 'media.git')
+  if (!existsSync(join(mediaDir, 'HEAD'))) await git(ctx, [ 'init', '--quiet', '--bare', mediaDir ], 'Creating the media repo')
+  const configEnv = await carriedConfig(ctx, mediaDir)
   const top = await git(ctx, [ 'rev-parse', '--show-toplevel' ], 'Finding the repo root')
-  const a = (args, w, opts = {}) => git(ctx, [ '--git-dir', assetsDir, ...args ], w, { cwd: top, ...opts, env: { ...ctx.env, ...configEnv, ...opts.env } })
-
-  // Build on the branch's last commit, if it has one.
-  const branch = assetsBranch(n)
-  const ref = `refs/heads/${branch}`
-  const remote = (await a([ 'ls-remote', url, ref ], `Reading ${branch} on origin`)).split(/\s/)[0] || null
-  // Fetched by name, which every server allows, into a ref of the assets repo so
-  // the next run fetches only what's new; a ref that moved since is refused at push.
-  if (remote) await a([ 'fetch', '--quiet', '--no-write-fetch-head', url, `+${ref}:refs/remotes/origin/${branch}` ], `Fetching ${branch}`)
+  const a = (args, w, opts = {}) => git(ctx, [ '--git-dir', mediaDir, ...args ], w, { cwd: top, ...opts, env: { ...ctx.env, ...configEnv, ...opts.env } })
 
   const mktree = async (lines) => {
-    const result = await ctx.exec([ 'git', '--git-dir', assetsDir, 'mktree' ], { cwd: top, input: lines.length ? `${lines.join('\n')}\n` : '' })
+    const result = await ctx.exec([ 'git', '--git-dir', mediaDir, 'mktree' ], { cwd: top, input: lines.length ? `${lines.join('\n')}\n` : '' })
     if (result.code !== 0) throw new Refusal(`Building the commit of ${what} failed: ${String(result.stderr).trim()}`)
     return result.stdout.trim()
   }
@@ -89,21 +81,27 @@ export async function publishAssets(ctx, { n, folder, files, message, what }) {
     entries.push(`100644 blob ${await a([ 'hash-object', '-w', '--', f.path ], `Storing ${f.name}`)}\t${f.name}`)
   }
   const leaf = await mktree(entries)
-  const parentTree = remote ? await a([ 'rev-parse', `${remote}^{tree}` ], 'Reading the last assets commit') : null
-  const tree = await withFolder(a, ctx, mktree, parentTree, folder.split('/'), leaf)
-  let commit = remote
-  if (!remote || tree !== parentTree) {
+  const parts = folder.split('/')
+  if (parts.some((p) => !/^[\w.-]+$/.test(p) || /^\.+$/.test(p))) throw new Refusal(`${folder} isn't a plain folder path.`)
+  const tree = await nested(mktree, parts, leaf)
+  // The same files in the same folder reuse the commit made for them before, so
+  // rendering again without a change keeps every link as it was.
+  const built = `refs/built/${n}/${tree}`
+  let commit = (await ctx.exec([ 'git', '--git-dir', mediaDir, 'rev-parse', '--verify', '--quiet', `${built}^{commit}` ])).stdout.trim()
+  if (!commit) {
     const env = { ...ctx.env, GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_NAME: author.name, GIT_COMMITTER_EMAIL: author.email }
-    // Signed when the developer signs their commits, for repos whose rules require it.
+    // Signed when the developer signs their commits.
     const sign = (await ctx.exec([ 'git', 'config', '--bool', 'commit.gpgsign' ])).stdout.trim() === 'true'
-    // [skip ci]: the assets branch has no code for a workflow to build.
-    commit = await a([ 'commit-tree', ...(sign ? [ '-S' ] : []), tree, ...(remote ? [ '-p', remote ] : []), '-m', `${message} [skip ci]` ], `Committing ${what}`, { env })
-    try {
-      await a([ 'push', '--quiet', url, `${commit}:${ref}` ], 'push')
-    } catch (error) {
-      if (new RegExp(`\\[rejected\\][^\\n]*-> ${branch}\\b`).test(error.stderr ?? '')) throw new Refusal(`Someone pushed to ${branch} meanwhile. Run it again to build on theirs.`)
-      throw new Refusal(`Pushing ${branch} failed (this needs network access and the right to push branches to ${repo}): ${error.message.replace(/^push failed: /, '')}`)
-    }
+    commit = await a([ 'commit-tree', ...(sign ? [ '-S' ] : []), tree, '-m', message ], `Committing ${what}`, { env })
+    await a([ 'update-ref', built, commit ], 'Recording the media commit')
   }
-  return { commit, branch, repo, url: (name) => pinnedUrl(repo, commit, `${folder}/${name}`) }
+  const ref = mediaRef(n, commit)
+  // Pushed again when reused, in case it never got there; the ref is named by its
+  // own commit, so one already there holds exactly this and the push is a no-op.
+  try {
+    await a([ 'push', '--quiet', url, `${commit}:${ref}` ], 'push')
+  } catch (error) {
+    throw new Refusal(`Pushing ${what} to ${repo} failed (this needs network access and the right to push to ${repo}): ${error.message.replace(/^push failed: /, '')}`)
+  }
+  return { commit, ref, repo, url: (name) => pinnedUrl(repo, commit, `${folder}/${name}`) }
 }

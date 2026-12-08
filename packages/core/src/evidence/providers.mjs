@@ -11,7 +11,7 @@
 //     collect({ ctx, slice, base, head, config, top, cwd, out }) ->
 //       { ok, files: [{ path, name, kind: 'image'|'video'|'file', label }], links: [{ label, url }], summary }
 //   }
-// Files are published to the issue's assets branch under slices/<n>/iter-<k>/
+// Files are published to a hidden ref of the issue's repo under slices/<n>/iter-<k>/
 // and linked, pinned to that commit, from the iteration comment. A provider
 // that isn't ok stops the iteration.
 //

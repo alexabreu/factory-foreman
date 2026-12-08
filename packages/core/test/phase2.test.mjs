@@ -710,7 +710,7 @@ function withOrigin(dev) {
 }
 const PAGE = (label) => `<!doctype html><title>${label}</title><main style="font:16px sans-serif"><label><input type="checkbox"> ${label}</label></main>`
 
-test('wireframes design renders each page and pushes it to an assets-only branch, leaving the checkout untouched', async () => {
+test('wireframes design renders each page and pushes it to a hidden ref, leaving the checkout untouched', async () => {
   const { ana } = await approvedShape()
   const { origin, g, rendered, pages } = withOrigin(ana)
   await ana.run('draft', 'design')
@@ -724,20 +724,21 @@ test('wireframes design renders each page and pushes it to an assets-only branch
   const out = await ana.run('wireframes', 'design', '--json')
   assert.equal(out.code, 0, out.err)
   const result = JSON.parse(out.out)
-  assert.equal(result.branch, 'factory-foreman-assets/7')
+  assert.equal(result.ref, `refs/factory-foreman/media/7/${result.commit}`)
   assert.deepEqual(result.files.map((f) => `${f.id} ${f.state}`), [ 'AC-1 normal', 'AC-1 empty' ])
   assert.equal(rendered.length, 2)
   assert.ok(ana.closed)
-  // Nothing was written to the target's .git: the assets repo is in the ignored state folder.
+  // Nothing was written to the target's .git: the media repo is in the ignored state folder.
   assert.equal(g('count-objects'), before.objects)
-  assert.ok(existsSync(join(ana.cwd, '.factory-foreman', 'assets.git', 'HEAD')))
+  assert.ok(existsSync(join(ana.cwd, '.factory-foreman', 'media.git', 'HEAD')))
   delete before.objects
   // The checkout is exactly as it was: same commit, branch, index, files and local branches.
   assert.deepEqual({ head: g('rev-parse', 'HEAD'), branch: g('branch', '--show-current'), status: g('status', '--porcelain'), index: g('ls-files', '--stage'), branches: g('branch', '--list') }, before)
-  // The assets commit holds only the pages and images, by the developer, with no parent.
-  assert.equal(origin('rev-parse', 'refs/heads/factory-foreman-assets/7'), result.commit)
+  // The media commit holds only the pages and images, by the developer, with no parent, and no branch shows it.
+  assert.equal(origin('rev-parse', result.ref), result.commit)
+  assert.doesNotMatch(origin('for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/tags'), /assets|media/)
   assert.equal(origin('ls-tree', '-r', '--name-only', result.commit), 'design/AC-1-empty.html\ndesign/AC-1-empty.png\ndesign/AC-1.html\ndesign/AC-1.png')
-  assert.equal(origin('log', '-1', '--format=%an %s %P', result.commit), 'Ana Wireframes for the Design of #7 [skip ci]')
+  assert.equal(origin('log', '-1', '--format=%an|%s|%P', result.commit), 'Ana|Wireframes for the Design of #7|')
   assert.equal(origin('show', `${result.commit}:design/AC-1.html`), PAGE('Mark read'))
   assert.throws(() => origin('rev-parse', '--verify', 'refs/heads/factory-foreman/7'))
   // The draft links each image at that commit.
@@ -748,12 +749,13 @@ test('wireframes design renders each page and pushes it to an assets-only branch
   const again = JSON.parse((await ana.run('wireframes', 'design', '--json')).out)
   assert.equal(again.commit, result.commit)
   assert.equal(readFileSync(ana.draft('design'), 'utf8').match(/^## Wireframes$/gm).length, 1)
-  // A changed page and a dropped one: a new commit on top, without the dropped files.
+  // A changed page and a dropped one: a new commit of its own, without the dropped files.
   writeFileSync(join(pages, 'AC-1.html'), PAGE('Mark as read'))
   execFileSync('rm', [ join(pages, 'AC-1-empty.html') ])
   const third = JSON.parse((await ana.run('wireframes', 'design', '--json')).out)
   assert.notEqual(third.commit, result.commit)
-  assert.equal(origin('log', '-1', '--format=%P', third.commit), result.commit)
+  assert.equal(origin('log', '-1', '--format=%P', third.commit), '')
+  assert.equal(origin('rev-parse', third.ref), third.commit)
   assert.equal(origin('ls-tree', '-r', '--name-only', third.commit), 'design/AC-1.html\ndesign/AC-1.png')
   assert.notEqual(third.files[0].hash, result.files[0].hash)
   // Checkpoint reads each pinned image back from GitHub and checks its hash.
@@ -861,30 +863,30 @@ test('the Wireframes section is replaced in place, and headings inside code bloc
   assert.deepEqual(wireframeFiles(dir).files.map((f) => f.name), [ 'AC-1.html', 'AC-2.html', 'AC-2-empty.html', 'AC-10.html' ])
 })
 
-test('the assets repo gets the target\'s own and included git config, in the environment', async () => {
+test('the media repo gets the target\'s own and included git config, in the environment', async () => {
   const { carriedConfig } = await import('../src/commands/wireframes.mjs')
   const cwd = mkdtempSync(join(tmpdir(), 'ff-cfg-'))
   const g = (...a) => execFileSync('git', a, { cwd, encoding: 'utf8' }).trim()
   g('init', '-q')
-  const assets = join(cwd, '.factory-foreman', 'assets.git')
-  execFileSync('git', [ 'init', '-q', '--bare', assets ])
+  const media = join(cwd, '.factory-foreman', 'media.git')
+  execFileSync('git', [ 'init', '-q', '--bare', media ])
   writeFileSync(join(cwd, 'extra.gitconfig'), '[core]\n\tsshCommand = ssh -i ~/.ssh/work\n')
   g('config', 'include.path', join(cwd, 'extra.gitconfig'))
   g('config', 'http.https://github.com/.extraheader', 'AUTHORIZATION: basic c2VjcmV0')
   g('config', 'user.name', 'not carried')
   const exec = async (argv) => { const r = spawnSync(argv[0], argv.slice(1), { cwd, encoding: 'utf8' }); return { code: r.status, stdout: r.stdout, stderr: r.stderr } }
-  const env = await carriedConfig({ exec }, assets)
+  const env = await carriedConfig({ exec }, media)
   const pairs = Object.fromEntries(Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [ env[`GIT_CONFIG_KEY_${i}`], env[`GIT_CONFIG_VALUE_${i}`] ]))
   assert.equal(pairs['core.sshcommand'], 'ssh -i ~/.ssh/work')
   assert.equal(pairs['http.https://github.com/.extraheader'], 'AUTHORIZATION: basic c2VjcmV0')
   assert.equal(pairs['user.name'], undefined)
   // Global settings both repos already see aren't carried twice.
   // (git config exits 1 when nothing matches, as on a CI runner with no credential helper.)
-  const both = spawnSync('git', [ '--git-dir', assets, 'config', '--null', '--get-regexp', '^credential\\..*' ], { encoding: 'utf8' }).stdout.split('\0').filter(Boolean)
+  const both = spawnSync('git', [ '--git-dir', media, 'config', '--null', '--get-regexp', '^credential\\..*' ], { encoding: 'utf8' }).stdout.split('\0').filter(Boolean)
   for (const entry of both) assert.ok(!Object.entries(pairs).some(([ k, v ]) => `${k}\n${v}` === entry), entry)
 })
 
-test('only a posted version\'s wireframes commit is tagged, at checkpoint; an SSH alias origin naming the repo is accepted', async () => {
+test('every render keeps its own hidden ref and checkpoint tags nothing; an SSH alias origin naming the repo is accepted', async () => {
   const { ana, world } = await approvedShape()
   await ana.run('draft', 'design')
   const { origin, g, pages, remote } = withOrigin(ana)
@@ -893,26 +895,13 @@ test('only a posted version\'s wireframes commit is tagged, at checkpoint; an SS
   const first = JSON.parse((await ana.run('wireframes', 'design', '--json')).out).commit
   writeFileSync(join(pages, 'AC-1.html'), PAGE('draft two'))
   const second = JSON.parse((await ana.run('wireframes', 'design', '--json')).out).commit
-  // Rendering pushes the branch and no tags.
-  assert.equal(origin('tag', '--list'), '')
+  // Each render's commit stays reachable through its own ref, so a posted version's images can't go.
+  assert.equal(origin('for-each-ref', '--format=%(objectname)', 'refs/factory-foreman/media/7'), [ first, second ].sort().join('\n'))
   await settle(ana, 'design', { 'software-architect': [], 'ux-designer': [] })
   const posted = await ana.run('checkpoint', 'design')
   assert.equal(posted.code, 0, posted.err)
   assert.equal(posted.err, undefined)
-  // The posted version's commit is tagged, as the developer; the rerender before it isn't.
-  assert.deepEqual([ ...world.tags ], [ [ `factory-foreman-assets/7/${second.slice(0, 12)}`, second ] ])
-  assert.ok(world.log.some((e) => e.op === 'tag' && e.by === 'ana'))
-  assert.ok(![ ...world.tags.values() ].includes(first))
-  // One call per pinned commit, however many images it holds.
-  assert.equal(world.tagCalls, 1)
-  // A tag already at another commit is reported, and the version is still posted.
-  world.tags.set(`factory-foreman-assets/7/${second.slice(0, 12)}`, 'f'.repeat(40))
-  await ana.run('draft', 'design', '--reset')
-  writeFileSync(ana.draft('design'), readFileSync(ana.draft('design'), 'utf8').replace('Keep state in reading-list.ts.', 'Keep all state in reading-list.ts.'))
-  await settle(ana, 'design', { 'software-architect': [], 'ux-designer': [] })
-  const again = await ana.run('checkpoint', 'design')
-  assert.equal(again.code, 0, again.err)
-  assert.match(again.err, /Couldn't tag the wireframes commit .* already points at ffffffffffff.*gh api -X POST repos\/owner\/sandbox\/git\/refs -f ref=refs\/tags\/factory-foreman-assets\/7\//s)
+  assert.equal(world.tagCalls, undefined)
   // A multi-account SSH alias for github.com, rewritten here to the bare repo.
   g('remote', 'set-url', 'origin', 'git@github-work:owner/sandbox.git')
   g('config', `url.${remote}.insteadOf`, 'git@github-work:owner/sandbox.git')
@@ -1148,3 +1137,19 @@ test('transcripts: request blobs, wake and relay framing, and odd line breaks', 
   assert.equal(transcriptText(line({ message: { role: 'user', content: '<ci-monitor-event>pr 3</ci-monitor-event>' } })), '')
 })
 
+
+test('a reviewer who didn\'t render a wireframe gets its pinned image from GitHub, checked against its hash', async () => {
+  const { pinnedImage } = await import('../src/commands/wireframes.mjs')
+  const { createHash } = await import('node:crypto')
+  const root = mkdtempSync(join(tmpdir(), 'ff-pinned-'))
+  const state = join(root, '7')
+  mkdirSync(state, { recursive: true })
+  const png = Buffer.from('PNG bytes')
+  const w = { commit: 'c'.repeat(40), path: 'design/AC-1.png', hash: createHash('sha256').update(png).digest('hex') }
+  const ctx = (bytes) => ({ stateDir: () => state, github: () => ({ blob: async (commit, path) => (commit === w.commit && path === w.path ? bytes : null) }) })
+  assert.equal(await pinnedImage(ctx(Buffer.from('other')), w), null)
+  const got = await pinnedImage(ctx(png), w)
+  assert.deepEqual(readFileSync(got), png)
+  // Offline: no image, no error.
+  assert.equal(await pinnedImage({ stateDir: () => state, github: () => ({ blob: async () => { throw new Error('offline') } }) }, { ...w, commit: 'd'.repeat(40) }), null)
+})
