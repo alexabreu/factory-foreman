@@ -24,7 +24,7 @@ import { SEVERITIES, checkSettlements } from '../review/briefs.mjs'
 import { runChecks } from '../slices/checks.mjs'
 import { acGate } from '../slices/gate.mjs'
 import { acsIn, issueBranch, iterationTag, sliceBranch, slicePlan } from '../slices/plan.mjs'
-import { checkShowScript, replayShowScripts } from '../slices/show.mjs'
+import { SET_PREVIEW, checkShowScript, replayShowScripts } from '../slices/show.mjs'
 import { loadSlice, postSliceRecord, writeSlice } from '../slices/state.mjs'
 import { inCodexSandbox } from '../state/local.mjs'
 import { confirm, confirmPath, requireTerminal } from '../approval/ask.mjs'
@@ -374,7 +374,7 @@ async function iterate(ctx, { positionals }) {
   const failed = checks.filter((c) => !c.ok)
   if (failed.length) throw new Refusal(`Light checks failed:\n${failed.map((c) => `  - ${c.name} (exit ${c.code}):\n${c.tail.replace(/^/gm, '      ')}`).join('\n')}`, { checks })
   const owned = await ownedNew(ctx, plan, slice.base.sha)
-  if (Object.keys(slice.tests.show).length && !config.preview) throw new Refusal('Slice ' + s + ' has show scripts, which replay against the running app: set preview in factory-foreman.config.json, for example { "start": ["npm", "run", "dev"], "url": "http://localhost:5173" }.')
+  if (Object.keys(slice.tests.show).length && !config.preview) throw new Refusal(`Slice ${s} has show scripts, which replay against the running app: ${SET_PREVIEW}.`)
   const providers = await (ctx.loadProviders ?? loadProviders)(config, top)
   const evidenceDir = mkdtempSync(join(tmpdir(), 'ffv-'))
   try {
@@ -451,7 +451,16 @@ async function pushIteration(ctx, { n, s, slice, tip, github, config, reviewers,
 
 // ── merge (a person: in their chat when the harness asks them, or in their terminal) ─────────────────────────────────
 const WRITE = new Set([ 'admin', 'maintain', 'write' ])
+// Skipped and neutral checks don't block a merge, but they aren't CI that ran: one check must succeed.
 export const GREEN = new Set([ 'success', 'neutral', 'skipped' ])
+export const ciRan = (checks) => checks.some((c) => c.state === 'success')
+// One line on CI at a head, for cards.
+export function ciSummary(checks) {
+  if (!checks.length) return 'no CI yet'
+  const red = checks.filter((c) => !GREEN.has(c.state))
+  if (red.length) return `CI not green: ${red.map((c) => `${c.name} (${c.state})`).join(', ')}`
+  return ciRan(checks) ? `CI green (${checks.length} check(s))` : `no CI check succeeded (${checks.length} skipped or neutral)`
+}
 
 async function restack(ctx, github, n, s, slice) {
   const above = await loadSlice(ctx, github, n, s + 1)
@@ -503,6 +512,7 @@ export async function mergeChecks(ctx, github, n, s, { readOnly = false, approve
   const red = checks.filter((c) => !GREEN.has(c.state))
   if (!checks.length) throw new Refusal(`No CI has reported on ${short(sha)} yet; merge once it's green${where}.`)
   if (red.length) throw new Refusal(`CI isn't green at ${short(sha)}: ${red.map((c) => `${c.name} (${c.state})`).join(', ')}${where}.`)
+  if (!ciRan(checks)) throw new Refusal(`No CI check succeeded at ${short(sha)}: ${checks.map((c) => `${c.name} (${c.state})`).join(', ')}. Merge once one has run and passed${where}.`)
   return { slice, pr, sha, approvers, checks }
 }
 

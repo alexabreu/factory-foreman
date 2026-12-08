@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { main } from '../src/cli.mjs'
 import { DEFAULTS } from '../src/config/load.mjs'
-import { classify, parseJUnit } from '../src/slices/gate.mjs'
+import { asserts, classify, parseJUnit } from '../src/slices/gate.mjs'
 import { loadProviders } from '../src/evidence/providers.mjs'
 import { acsIn, affectedSlices } from '../src/slices/plan.mjs'
 import { stateDir, worktreeDraftPath } from '../src/state/local.mjs'
@@ -283,6 +283,10 @@ test('slice iterate refuses a hollow test, a file outside the slice, a changed f
   put(ana, 'e2e/AC-1.ac.mjs', "export default [ { name: 'AC-1: always fine', run: () => {} } ]\n")
   ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
   assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /At base, "AC-1: always fine" already passes/)
+  // One that fails at base only on the import and checks nothing would pass at head as soon as the file loads.
+  put(ana, 'e2e/AC-1.ac.mjs', "import { add } from '../src/counter.mjs'\n// assert.equal(add(1), 2)\nexport default [ { name: 'AC-1: loads', run: () => { add(1) } } ]\n")
+  ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
+  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /e2e\/AC-1\.ac\.mjs fails only on importing what the slice adds, and nothing in the file itself checks a value/)
   put(ana, 'e2e/AC-1.ac.mjs', TEST_1)
   ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
   ok(await ana.run('slice', 'tests', '1', '--save'))
@@ -348,6 +352,9 @@ test('slice merge: a person merges the iterated head once approved there and CI 
   assert.match((await ben.run('slice', 'merge', '1')).err, /No CI has reported/)
   world.checks = new Map([ [ second, [ { name: 'CI', state: 'failure' } ] ] ])
   assert.match((await ben.run('slice', 'merge', '1')).err, /CI isn't green at [0-9a-f]{7}: CI \(failure\)/)
+  // Checks that were all skipped (a path filter, say) aren't CI that ran.
+  world.checks = new Map([ [ second, [ { name: 'CI', state: 'skipped' }, { name: 'Lint', state: 'neutral' } ] ] ])
+  assert.match((await ben.run('slice', 'merge', '1')).err, /No CI check succeeded at [0-9a-f]{7}: CI \(skipped\), Lint \(neutral\)/)
   assert.match((await ben.run('slice', 'merge', '2')).err, /Merge slice 1 first/)
   world.checks = new Map([ [ second, [ { name: 'CI', state: 'success' } ] ] ])
   const merged = ok(await ben.run('slice', 'merge', '1'))
@@ -587,6 +594,24 @@ test('slices pin the approved Shape the Design was written against: a waiting Sh
   ok(await ben.run('approve', 'shape', 'v2'))
   assert.match((await ana.run('slice', 'open', '2')).err, /Design v1 was written against Shape v1, but the approved Shape is v2/)
   assert.match(ok(await ana.run('status')).out, /- 1\. open, .*pinned to Shape v1 \/ Design v1 \(STALE/)
+})
+
+test('the gate tells a test file that checks something from one that only runs code', () => {
+  for (const src of [
+    "assert.equal(add(1), 2)", "assert(ok)", "await expect(page.getByTestId('x')).toBeVisible()", "expect.soft(n).toBe(1)", "expect(n).not.toBe(0)", "await expect.poll(() => n).toBe(1)",
+    "n.should.equal(1)", "should(n).equal(1)", "t.assert.ok(x)", "await assert.rejects(f())", "expect<number>(n).toBe(1)", "expectTypeOf(n).toBeNumber()",
+    "import { equal, ok } from 'node:assert/strict'\nequal(add(1), 2)", "import { strict as a } from 'node:assert'\na.equal(add(1), 2)", "import { expect as e } from 'chai'\ne(n).to.equal(1)",
+    "const u = 'http://x'; expect(n).toBe(1)", "const r = /'/; expect(n).toBe(1)", "render(<div>Don't save</div>)\nexpect(n).toBe(1)", "const r = /\"/\nexpect(n).toBe(1)", "s.replace(/[^']+/g, '')\nexpect(n).toBe(1)",
+    "import { test, expect as check } from '@playwright/test'\ntest('AC-1', () => check(n).toBe(1))", "import * as A from 'node:assert'\nA.equal(n, 1)", "expect<Array<number>>(n).toEqual([])", "const r = /a\\/\\//; expect(n).toBe(1)", "const u = `${base}//x`; expect(n).toBe(1)",
+  ]) assert.ok(asserts(src), src)
+  for (const src of [
+    "add(1)", "// assert.equal(add(1), 2)\nadd(1)", "/* expect(x).toBe(1) */ add(1)", "const expected = 2; add(expected)", "import { assertNever } from './x.mjs'\nassertNever(x)",
+    "const s = 'assert(x)'; add(1)", "const s = `expect(x)`; add(1)", "console.assert(add(1) === 2)", "expect.assertions(1); add(1)", "expect.hasAssertions(); add(1)",
+    "import { equal } from './helpers.mjs'\nequal(add(1), 2)",
+    "import { test } from '@playwright/test'\nimport { add } from '../src/counter'\ntest('AC-1', () => { add(1) })",
+    "import { test as base, type Page } from '@playwright/test'\nbase('AC-1', async ({ page }: { page: Page }) => { await page.goto('/') })",
+    "import { describe, it, vi } from 'vitest'\ndescribe('x', () => { it('AC-1', () => { vi.fn()(1) }) })",
+  ]) assert.ok(!asserts(src), src)
 })
 
 test('the gate reads the failure, not the code frame quoting the test', () => {

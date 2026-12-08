@@ -59,11 +59,14 @@ async function stop(server) {
   if (leaderGone) { await new Promise((resolve) => setTimeout(resolve, 500)); group('SIGKILL') }
 }
 
+// How to set the preview, for refusals that need it.
+export const SET_PREVIEW = 'set preview in factory-foreman.config.json, for example, for Vite, { "start": ["npm", "run", "dev", "--", "--port", "5174", "--strictPort"], "url": "http://localhost:5174" } (a port of its own, so a dev server you keep running doesn\'t block it)'
+
 // Starts the preview server, replays each script, stops the server. With
 // `shots` ({ dir, prefix }), it screenshots each script once the page is open
 // and again where it ends (its last step, or the step that failed).
 export async function replayShowScripts(ctx, { scripts, preview, cwd, shots = null }) {
-  if (!preview) throw new Refusal('Replaying show scripts needs the app running: set preview in factory-foreman.config.json, for example { "start": ["npm", "run", "dev"], "url": "http://localhost:5173" }.')
+  if (!preview) throw new Refusal(`Replaying show scripts needs the app running: ${SET_PREVIEW}.`)
   // Something already answering there (your own dev server, say) may be another branch's app.
   if (await answers(preview.url)) throw new Refusal(`Something is already serving ${preview.url}. Stop it, so the show scripts replay against this slice's app.`)
   const server = spawn(preview.start[0], preview.start.slice(1), { cwd, env: ctx.env, stdio: 'ignore', detached: true })
