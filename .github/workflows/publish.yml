@@ -1,0 +1,72 @@
+# The factory's App writes here, and only here (D21, D62). The CLI stores a batch of
+# writes in the target repo under refs/factory-foreman/publish/<id>/batch with the
+# developer's own login, then dispatches this workflow. It mints an App token for the
+# target repo alone, checks the dispatcher can write there, and makes the batch's
+# writes (issue body, comments, issue artifacts) as the App. See
+# packages/core/src/github/publish-run.mjs.
+#
+# Runs only from main: the factory-foreman-publish environment, which holds the App's
+# key, allows deployments from main only. Inputs reach scripts through env.
+name: publish
+run-name: "publish ${{ inputs.ref }} to ${{ inputs.repo }}"
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: Target repo, owner/name
+        required: true
+      ref:
+        description: refs/factory-foreman/publish/<id>/batch in the target repo
+        required: true
+      sha:
+        description: The batch commit
+        required: true
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: factory-foreman-publish
+    steps:
+      - name: Check the inputs
+        env:
+          REPO: ${{ inputs.repo }}
+        run: |
+          [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::repo isn't owner/name"; exit 1; }
+          echo "OWNER=${REPO%%/*}" >> "$GITHUB_ENV"
+          echo "NAME=${REPO#*/}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - name: gh with issue artifacts (pinned, checked against a hash recorded here)
+        run: |
+          deb=gh_2.106.0_linux_amd64.deb
+          curl -fsSLO "https://github.com/cli/cli/releases/download/v2.106.0/$deb"
+          echo "d76d387b8fe7619b9b7bfdf40883fa2b38f6e80cf773a3f4b1fcd5e8070ab346  $deb" | sha256sum -c -
+          sudo dpkg -i "$deb"
+          gh --version | head -1
+      - id: token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2 (the v2 tag on 8 Dec)
+        with:
+          app-id: ${{ vars.FF_APP_ID }}
+          private-key: ${{ secrets.FF_APP_PRIVATE_KEY }}
+          owner: ${{ env.OWNER }}
+          repositories: ${{ env.NAME }}
+          # Only what a batch needs: issue bodies, comments and artifacts; the batch and result refs.
+          permission-issues: write
+          permission-pull-requests: write
+          permission-contents: write
+      - name: Publish as the App
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPO: ${{ inputs.repo }}
+          REF: ${{ inputs.ref }}
+          SHA: ${{ inputs.sha }}
+          # Who started this attempt: a re-run is checked against whoever re-ran it.
+          ACTOR: ${{ github.triggering_actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node packages/core/src/github/publish-run.mjs

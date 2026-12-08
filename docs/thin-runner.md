@@ -330,8 +330,9 @@ authors the PRs, the person can approve them on GitHub.
 | Opening PRs | Opens slice and feature PRs, so the person can approve them on GitHub |
 | Merging slices (later) | Merges an approved slice once the recorded approval matches the slice's patch id; in M1 the person merges on GitHub |
 
-**No App key on a laptop.** The prototype keeps `app.pem` in `~/.config/factory-foreman` and signs locally. The new
-version drops this; the key exists only as a GitHub environment secret.
+**No App key on a laptop.** The prototype kept `app.pem` in `~/.config/factory-foreman` and signed locally. That's
+gone: the key exists only as a GitHub environment secret in the publisher repo (D62), and the CLI dispatches the
+publish workflow (`packages/core/src/github/publish.mjs`).
 
 ### Publishing model (decided, D21)
 
@@ -397,8 +398,8 @@ Developers never handle the key.
 **Open questions** (not blocking):
 
 - Who can create environments and set secrets in the ArcGIS org's repos, and which repos have the App installed.
-- Whether the key is copied into each repo's environment, or lives once in a central publisher repo that mints
-  tokens for target repos.
+- ~~Whether the key is copied into each repo's environment, or lives once in a central publisher repo that mints
+  tokens for target repos.~~ A central publisher repo (D62).
 - Whether the trail branch is merged into the base branch when the feature closes (as the repo's own copy of the
   trail), or kept as a branch plus the Ledger artifact.
 

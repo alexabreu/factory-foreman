@@ -17,7 +17,7 @@ import { status } from './commands/status.mjs'
 import { wireframes } from './commands/wireframes.mjs'
 import { loadConfig } from './config/load.mjs'
 import { Refusal } from './errors.mjs'
-import { appTokens, readApp } from './github/app.mjs'
+import { PUBLISHER, publishQueue } from './github/publish.mjs'
 import { createGitHub, ghRunner } from './github/gh.mjs'
 import { detectHarness, gitCommonDir, stateDir, worktreeDraftPath } from './state/local.mjs'
 
@@ -62,7 +62,7 @@ export function repoFromRemote(url) {
   return url.match(/(?:^|@|\/\/)github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/)?.[1] ?? null
 }
 
-// The real context: the target repo in cwd, gh for GitHub, the App for factory writes.
+// The real context: the target repo in cwd, gh for GitHub, the publish workflow for the App's writes.
 export function context({ cwd = process.cwd(), env = process.env, flags = {} } = {}) {
   const once = (fn) => { let value; let done = false; return () => (done ? value : ((done = true), (value = fn()))) }
   const root = once(() => { gitCommonDir(cwd); return git(cwd, [ 'rev-parse', '--show-toplevel' ]) || cwd })
@@ -71,25 +71,29 @@ export function context({ cwd = process.cwd(), env = process.env, flags = {} } =
     if (!n) throw new Refusal('Which issue? Pass --issue <n>, or work on a factory-foreman/<n> branch.')
     return n
   })
-  const github = once(() => {
+  const config = once(() => loadConfig(root()))
+  const made = once(() => {
     const run = ghRunner({ env, cwd })
     const repo = env.FACTORY_FOREMAN_REPO || repoFromRemote(git(cwd, [ 'remote', 'get-url', 'origin' ]))
     if (!repo) throw new Refusal('Can\'t tell the GitHub repo: origin isn\'t a github.com remote. Set FACTORY_FOREMAN_REPO=<owner>/<repo>.')
-    const app = readApp(env)
-    return createGitHub({ repo, run, appToken: app ? appTokens({ app }) : null, botLogin: app?.botLogin ?? null })
+    return createGitHub({ repo, run, publish: publishQueue({ repo, run }), botLogin: PUBLISHER.bot })
   })
+  let connected = null
+  const github = () => (connected = made())
   return {
     cwd,
     env,
     harness: detectHarness(env),
     isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     now: () => new Date(),
-    config: once(() => loadConfig(root())),
+    config,
     issue,
     stateDir: once(() => stateDir(cwd, issue())),
     draftPath: (step) => worktreeDraftPath(cwd, issue(), step),
     author: () => git(cwd, [ 'config', 'user.name' ]) || env.USER || 'unknown',
     github,
+    // Publishes the App's queued writes, if the command used GitHub at all.
+    flush: () => connected?.flush(),
     // Runs a command with no shell, collecting its output; stopped after `timeout` ms.
     exec: (argv, { cwd: dir = cwd, env: childEnv = env, input, timeout = 10 * 60_000 } = {}) => new Promise((resolve) => {
       const child = spawn(argv[0], argv.slice(1), { cwd: dir, env: childEnv, stdio: [ input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe' ] })
@@ -123,7 +127,22 @@ export async function main(argv, makeContext = context) {
   const args = parseArgs(rest, { booleans: [ 'json', 'blocking', 'reset', 'extract', 'headless', 'save' ] })
   try {
     const ctx = makeContext({ flags: args.flags })
-    const result = await run(ctx, { ...args, argv: rest })
+    let result
+    let failure = null
+    try {
+      result = await run(ctx, { ...args, argv: rest })
+    } catch (error) {
+      failure = error
+    }
+    // The App's writes still queued go out with the command, even one that stopped
+    // part way, as they would have one by one.
+    try {
+      await ctx.flush?.()
+    } catch (error) {
+      if (!failure) failure = error
+      else failure.message += ` Publishing the App's writes queued before that failed too: ${error.message}`
+    }
+    if (failure) throw failure
     return { code: 0, out: args.flags.json ? JSON.stringify(result.json, null, 2) : result.out, ...(result.err ? { err: result.err } : {}) }
   } catch (error) {
     if (error instanceof Refusal) {

@@ -79,6 +79,7 @@ export function fakeGitHub({ repo = 'owner/sandbox', botLogin = 'foreman[bot]', 
           return i && { number: i.number, title: i.title, body: i.body, url: i.url, state: i.state }
         },
         async appReady() {},
+        async flush() {},
         editComment(n, id, body) { const c = get(n).comments.find((x) => x.id === id); c.body = body; c.updatedAt = tick() },
         async setBody(n, body, w = 'app') { get(n).body = body; log.push({ op: 'setBody', n, by: who(w).login }) },
         async comments(n) { return get(n).comments.map((c) => ({ ...c })) },

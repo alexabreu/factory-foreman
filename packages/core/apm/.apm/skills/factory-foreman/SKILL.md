@@ -62,7 +62,10 @@ the person's behalf.
    the draft meanwhile, then re-read the draft it updated and carry on.
 4. Show the person the draft and settle anything they raise.
 5. Have it reviewed (below).
-6. `factory-foreman checkpoint shape` posts it as the next version. If it's
+6. `factory-foreman checkpoint shape` posts it as the next version. It posts
+   through the App's publish workflow and waits for each run, printing its
+   link, so it can take several minutes: run it with a timeout of at least 15
+   minutes and don't stop it, since stopping drops what it hasn't posted. If it's
    refused, fix each problem it lists and run it again. If it's refused as
    stale, someone else posted first: run `factory-foreman draft shape --reset`,
    fold your changes into the latest version, and checkpoint again.
