@@ -4,10 +4,10 @@
 // per visual acceptance criterion (and one per edge state it has) in the
 // issue's state folder: .factory-foreman/<n>/wireframes/AC-1.html,
 // AC-1-empty.html. This command renders each to PNG with agent-browser, puts
-// the pages and images in one commit on an assets-only branch,
-// factory-foreman-assets/<n>, built with git plumbing so the working tree, the
-// index and the current branch are never touched, pushes it with the
-// developer's own git credentials, and writes the draft's "## Wireframes"
+// the pages and images in one commit with no parent, kept by a hidden ref
+// (refs/factory-foreman/media/<n>/<commit>), built with git plumbing so the
+// working tree, the index and the current branch are never touched, pushes it
+// with the developer's own git credentials, and writes the draft's "## Wireframes"
 // section: one image per page, linked to its blob at that commit, so a
 // version's images never change after it is posted. The issue branch never
 // carries them, so they can't be merged into the product.
@@ -17,16 +17,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { assetsBranch, carriedConfig, publishAssets } from '../assets/publish.mjs'
+import { carriedConfig, publishMedia } from '../assets/publish.mjs'
 import { Refusal } from '../errors.mjs'
 import { readDraftFile } from '../review/briefs.mjs'
 import { inCodexSandbox } from '../state/local.mjs'
-import { FENCE, closes, parseDraft, splitFrontMatter, wireframePath, withFrontMatter } from '../steps/structure.mjs'
+import { FENCE, WIREFRAME_FOLDER, closes, parseDraft, splitFrontMatter, wireframePath, withFrontMatter } from '../steps/structure.mjs'
 import { approvedBody, loadIssue } from './common.mjs'
 
-// Where the pages and images sit in the assets commit.
-export const ASSETS = 'design'
-export { assetsBranch, carriedConfig }
+export { carriedConfig }
 const NAME = /^(AC-\d+)(?:-([a-z][a-z0-9-]*))?\.html$/
 // A wireframe draws itself: no scripts, frames or embeds, and every reference
 // (attribute or CSS url) stays inside the page (#…) or is inline (data:). That
@@ -124,19 +122,23 @@ export function withWireframes(text, section) {
 }
 
 // A pinned wireframe as a file the reviewer can open: the rendered one if it is
-// exactly that image, else the pinned blob from the assets repo, else null.
+// exactly that image, else the pinned blob from the media repo or from GitHub
+// (for a reviewer who didn't render it), else null.
 export async function pinnedImage(ctx, w) {
   const dir = wireframesDir(ctx.stateDir())
   const local = join(dir, w.path.split('/').pop())
   if (existsSync(local) && sha256(readFileSync(local)) === w.hash) return local
-  const assets = join(dirname(ctx.stateDir()), 'assets.git')
-  if (!existsSync(join(assets, 'HEAD'))) return null
   const out = join(dir, 'pinned', w.commit.slice(0, 12), w.path.split('/').pop())
   if (existsSync(out) && sha256(readFileSync(out)) === w.hash) return out
-  const result = spawnSync('git', [ '--git-dir', assets, 'cat-file', 'blob', `${w.commit}:${w.path}` ], { maxBuffer: 64 * 1024 * 1024 })
-  if (result.status !== 0 || sha256(result.stdout) !== w.hash) return null
+  const media = join(dirname(ctx.stateDir()), 'media.git')
+  const result = existsSync(join(media, 'HEAD')) ? spawnSync('git', [ '--git-dir', media, 'cat-file', 'blob', `${w.commit}:${w.path}` ], { maxBuffer: 64 * 1024 * 1024 }) : null
+  let bytes = result?.status === 0 ? result.stdout : null
+  if (!bytes) {
+    try { bytes = await ctx.github().blob(w.commit, w.path) } catch { /* offline: the review shows the link instead */ }
+  }
+  if (!bytes || sha256(bytes) !== w.hash) return null
   mkdirSync(dirname(out), { recursive: true })
-  writeFileSync(out, result.stdout)
+  writeFileSync(out, bytes)
   return out
 }
 
@@ -189,13 +191,13 @@ export async function wireframes(ctx, { positionals, flags }) {
     f.hash = sha256(readFileSync(f.png))
   }
 
-  // Pages and images go to the assets-only branch under design/, built and
-  // pushed without touching the checkout or its .git (see assets/publish.mjs).
-  const published = await publishAssets(ctx, { n, folder: ASSETS, files: files.flatMap((f) => [ { name: f.name, path: f.html }, { name: f.name.replace(/\.html$/, '.png'), path: f.png } ]), message: `Wireframes for the Design of #${n}`, what: 'the wireframes' })
-  const { commit, branch, repo } = published
+  // Pages and images go to a hidden ref under design/, built and pushed
+  // without touching the checkout or its .git (see assets/publish.mjs).
+  const published = await publishMedia(ctx, { n, folder: WIREFRAME_FOLDER, files: files.flatMap((f) => [ { name: f.name, path: f.html }, { name: f.name.replace(/\.html$/, '.png'), path: f.png } ]), message: `Wireframes for the Design of #${n}`, what: 'the wireframes' })
+  const { commit, ref, repo } = published
   writeFileSync(file, withWireframes(readFileSync(file, 'utf8'), wireframesSection({ repo, commit, files })))
   return {
-    out: [ `Rendered ${files.length} wireframe(s) for #${n} and pushed them to ${branch} at ${commit.slice(0, 7)}:`, ...files.map((f) => `- ${f.id} ${f.state}: ${f.png}`), 'The draft\'s Wireframes section links to them at that commit. Review the Design again before you checkpoint it.' ].join('\n'),
-    json: { issue: n, commit, branch, files: files.map(({ id, state, png, hash }) => ({ id, state, png, hash })) },
+    out: [ `Rendered ${files.length} wireframe(s) for #${n} and pushed them to ${repo} at ${commit.slice(0, 7)}:`, ...files.map((f) => `- ${f.id} ${f.state}: ${f.png}`), 'The draft\'s Wireframes section links to them at that commit. Review the Design again before you checkpoint it.' ].join('\n'),
+    json: { issue: n, commit, ref, files: files.map(({ id, state, png, hash }) => ({ id, state, png, hash })) },
   }
 }

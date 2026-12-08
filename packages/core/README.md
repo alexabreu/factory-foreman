@@ -15,7 +15,7 @@ capture and the approve guard work; slices and verify arrive in later phases.
 | `note --keep <id>` / `--edit <id> "<text>"` / `--drop <id>` | Confirms, rewrites or discards a note extracted from a session |
 | `note --extract --transcript <path> [--session <id>] [--event <name>]` | Extracts notes from a session transcript (run by the session hooks) |
 | `draft <shape\|design> [--reset]` | Prints the drafting brief and writes the draft file |
-| `wireframes design` | Renders each wireframe page to PNG with agent-browser, pushes pages and images to the `factory-foreman-assets/<n>` branch, and links them in the draft at that commit |
+| `wireframes design` | Renders each wireframe page to PNG with agent-browser, pushes pages and images to a hidden ref, `refs/factory-foreman/media/<n>/<commit>`, and links them in the draft at that commit |
 | `review <shape\|design> [--headless]` | Prints one brief per reviewer with the draft's hash; `--headless` runs them through a command |
 | `review save <shape\|design> --findings <file>` | Saves the settled findings for the draft as it is now |
 | `checkpoint <shape\|design> [--draft <file>]` | Checks the draft and its saved review, and posts it as the next version |
@@ -200,17 +200,16 @@ renders offline and can't pull a local file into a pushed image.
 `factory-foreman wireframes design` renders each page to PNG with
 [agent-browser](https://github.com/vercel-labs/agent-browser) (`npm install -g
 agent-browser`, then `agent-browser install`) and puts the pages and images in
-one commit, by you, on the assets-only branch `factory-foreman-assets/<n>`
-(under `design/`, on top of that branch's last commit). When a version that
-pins it is checkpointed or amended, that commit is tagged
-`factory-foreman-assets/<n>/<first 12 hex of the commit>`, so a posted
-version's images stay reachable if the branch is deleted; a rerender nobody
-posts leaves no tag. The tag is made through your gh login, which needs write access
-to the repo's contents; if it can't, checkpoint still posts and prints the
-`gh api` command that makes the tag. It builds and pushes that commit from a bare repo of its own,
-`.factory-foreman/assets.git`, so nothing is written to your repo's `.git`: your
+one commit, by you, with no parent and only `design/` in it, kept by the
+hidden ref `refs/factory-foreman/media/<n>/<commit>`: no branch, tag or release
+shows it, and the ref keeps it reachable, so a posted version's images never
+go. A changed render gets a commit and ref of its own; an unchanged one keeps its
+links. Every changed render's ref stays, posted or not: plain clones don't fetch
+them, but `git clone --mirror` does. Slice evidence goes the same way,
+under `slices/<s>/iter-<k>/`. It builds and pushes that commit from a bare repo of its own,
+`.factory-foreman/media.git`, so nothing is written to your repo's `.git`: your
 working tree, index and current branch are never touched, and the issue branch
-never carries the assets into the product. It pushes to origin, which must name the issue's repo, with your git
+never carries the media into the product. It pushes to origin, which must name the issue's repo, with your git
 credentials: the ssh command, credential helpers, http, URL-rewrite and signing
 settings your repo has (from its own config, its includes, or an includeIf that
 matches it) are passed on through the environment, and it signs the commit when
@@ -308,8 +307,8 @@ is only a copy of it, never read back as truth.
 
 ## Evidence
 
-Each iteration also publishes evidence for a reviewer, on the issue's assets
-branch under `slices/<n>/iter-<k>/` (the same plumbing as wireframes: your
+Each iteration also publishes evidence for a reviewer, in a hidden ref of the
+issue's repo, under `slices/<n>/iter-<k>/` (the same plumbing as wireframes: your
 checkout and its `.git` untouched), linked from the iteration comment and
 pinned to that commit. `evidence.providers` names who collects it; the default
 is the built-in `agent-browser`, which replays each frozen show script against
@@ -356,7 +355,7 @@ and carries on. Possible solutions:
    reasonably safe, since the pages are self-contained and can't load anything
    or run scripts, but it switches off one of Chrome's safety layers.
 2. Render in CI with a GitHub Action once the pages are pushed through the
-   assets repo (which still needs network): no local browser, at the cost of a
+   media repo (which still needs network): no local browser, at the cost of a
    workflow and a wait for CI.
 3. Generate wireframes as SVG, which GitHub renders directly, removing the
    browser step: loses the fidelity of laying them out with HTML and CSS.

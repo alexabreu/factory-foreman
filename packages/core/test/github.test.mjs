@@ -240,12 +240,12 @@ test('ensureTag creates a tag, accepts one already at that commit through an ann
   }
   // Created, as the developer, under refs/tags/.
   let { calls, gh } = make([ '' ])
-  await gh.ensureTag('factory-foreman-assets/7/cccccccccccc', C)
-  assert.deepEqual(calls[0], [ 'api', '-X', 'POST', 'repos/o/r/git/refs', '-f', 'ref=refs/tags/factory-foreman-assets/7/cccccccccccc', '-f', `sha=${C}` ])
+  await gh.ensureTag('factory-foreman/7-slice-1/iter-1', C)
+  assert.deepEqual(calls[0], [ 'api', '-X', 'POST', 'repos/o/r/git/refs', '-f', 'ref=refs/tags/factory-foreman/7-slice-1/iter-1', '-f', `sha=${C}` ])
   // Already there at the commit, directly or through an annotated tag object.
   ;({ calls, gh } = make([ fail('HTTP 422: Reference already exists'), `commit ${C}\n` ]))
-  await gh.ensureTag('factory-foreman-assets/7/cccccccccccc', C)
-  assert.equal(calls[1][1], 'repos/o/r/git/ref/tags/factory-foreman-assets/7/cccccccccccc')
+  await gh.ensureTag('factory-foreman/7-slice-1/iter-1', C)
+  assert.equal(calls[1][1], 'repos/o/r/git/ref/tags/factory-foreman/7-slice-1/iter-1')
   ;({ calls, gh } = make([ fail('HTTP 422: Reference already exists'), `tag ${'d'.repeat(40)}\n`, `commit ${C}\n` ]))
   await gh.ensureTag('t', C)
   assert.equal(calls[2][1], `repos/o/r/git/tags/${'d'.repeat(40)}`)
