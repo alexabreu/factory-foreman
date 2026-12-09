@@ -221,7 +221,7 @@ function testsBrief({ n, s, plan, shapeBody, designBody, pinned, config }) {
   ].join('\n')
 }
 
-async function tests(ctx, { positionals, flags }) {
+async function tests(ctx, { positionals, flags, argv = [] }) {
   const n = ctx.issue()
   const s = sliceNumber(positionals[1], 'tests')
   const github = ctx.github()
@@ -238,11 +238,23 @@ async function tests(ctx, { positionals, flags }) {
     return { out: `=== test-verification-engineer (run as a subagent: the test-verification-engineer agent) ===\n${brief}`, json: { slice: s, brief } }
   }
 
-  if (slice.tests) throw new Refusal(`Slice ${s}'s AC tests are already frozen (${short(slice.tests.commit)}).`)
+  // A frozen test that's wrong can be replaced until the build is pushed. The
+  // replacement goes through the same base check, and a person confirms it: an
+  // agent could build locally and write tests to fit, so it's never its call.
+  const replacing = slice.tests && flags.replace
+  if (slice.tests && !replacing) throw new Refusal(`Slice ${s}'s AC tests are already frozen (${short(slice.tests.commit)}). Before the build starts, slice tests ${s} --save --replace replaces them.`)
+  if (!slice.tests && flags.replace) throw new Refusal(`Slice ${s}'s AC tests aren't frozen yet: slice tests ${s} --save freezes them.`)
+  if (replacing) {
+    if (slice.iterations?.length) throw new Refusal(`Slice ${s} has ${slice.iterations.length} iteration(s), so its AC tests stay as frozen at ${short(slice.tests.commit)}.`)
+    requireTerminal(ctx, flags, 'Replacing frozen AC tests')
+    const pushed = await remoteSha(ctx, slice.branch)
+    if (pushed !== slice.tests.commit) throw new Refusal(`${slice.branch} on origin is at ${short(pushed || 'nothing')}, not the frozen tests ${short(slice.tests.commit)}: the build has started, so the AC tests stay as they are.`)
+  }
   await requireWritableGit(ctx, 'slice tests --save')
   if ((await currentBranch(ctx)) !== slice.branch) throw new Refusal(`Switch to ${slice.branch} first.`)
   const tip = await head(ctx)
   const commits = (await git(ctx, [ 'rev-list', `${slice.start}..${tip}` ], 'Listing the slice\'s commits')).split('\n').filter(Boolean)
+  if (replacing && tip === slice.tests.commit) throw new Refusal(`${slice.branch} is still at the frozen tests ${short(tip)}: amend the tests commit, then replace.`)
   if (commits.length !== 1) throw new Refusal(`The AC tests must be the slice's first commit, alone: ${slice.branch} has ${commits.length} commit(s) since it was opened. ${commits.length ? 'Squash the tests into one commit with nothing else in it.' : 'Commit the tests first.'}`)
   const files = await changedFiles(ctx, slice.start, tip)
   const acGlobs = config.tests.ac.files
@@ -269,16 +281,25 @@ async function tests(ctx, { positionals, flags }) {
   for (const ac of plan.visual) if (!shown.has(ac)) problems.push(`${ac} is visual and has no show script.`)
   if (problems.length) throw new Refusal(`Slice ${s}'s AC tests can't be frozen yet:\n  - ${problems.join('\n  - ')}`, { problems })
 
+  // A person confirms before anything runs: the chat hook asks from outside the
+  // agent's sandbox, so it never runs the agent's tests. The base check follows.
+  let how = null
+  if (replacing) {
+    const actor = await github.viewer()
+    how = await confirm(ctx, { flags, argv, bind: `replace-tests:${github.repo}:${n}:${s}:${slice.tests.commit}:${tip}`, summary: `Slice ${s} of #${n}: replace its frozen AC tests ${short(slice.tests.commit)} with ${short(tip)} (${testFiles.join(', ')}). Nothing is built on origin yet. Read the new tests first; after your yes they go through the base check, and nothing is replaced unless each fails at base for the right reason.`, question: `Replace slice ${s}'s AC tests with ${short(tip)}?`, action: 'replace', expect: tip, actor, no: 'Not replaced.' })
+    if (how.describe) return how.describe
+  }
+
   // Before freezing: each test must fail at base for a reason the slice fixes.
   const owned = await ownedNew(ctx, plan, slice.base.sha)
   const gate = await (ctx.acGate ?? acGate)(ctx, { base: slice.base.sha, tests: testFiles, testsCommit: tip, owned, testIds: plan.testIds, acs: plan.acs, config, baseOnly: true })
   if (!gate.ok) throw new Refusal(`Slice ${s}'s AC tests don't fail at base for the right reasons, so they can't be frozen:\n  - ${gate.problems.join('\n  - ')}\nFix the tests (a new tests commit replacing this one) and save again.`, { gate })
 
-  await git(ctx, [ 'push', '--quiet', 'origin', `HEAD:refs/heads/${slice.branch}` ], `Pushing ${slice.branch}`)
-  const frozen = { commit: tip, files: Object.fromEntries(testFiles.map((f) => [ f, sha256(contents[f]) ])), show: Object.fromEntries(showFiles.map((f) => [ f, sha256(contents[f]) ])) }
+  await git(ctx, [ 'push', '--quiet', ...(replacing ? [ `--force-with-lease=refs/heads/${slice.branch}:${slice.tests.commit}` ] : []), 'origin', `${tip}:refs/heads/${slice.branch}` ], `Pushing ${slice.branch}`)
+  const frozen = { commit: tip, ...(replacing ? { replaced: [ ...(slice.tests.replaced ?? []), { commit: slice.tests.commit, via: how.channel ? `relayed:${how.channel}` : how.via, ...(how.channel ? { ref: how.ref, tappedAt: how.tappedAt } : {}) } ] } : {}), files: Object.fromEntries(testFiles.map((f) => [ f, sha256(contents[f]) ])), show: Object.fromEntries(showFiles.map((f) => [ f, sha256(contents[f]) ])) }
   const updated = writeSlice(ctx.stateDir(), { ...slice, tests: frozen })
-  await postSliceRecord(github, { issue: n, slice: updated, text: `**AC tests frozen** for slice ${s} at ${short(tip)}: ${testFiles.length} test file(s) covering ${plan.acs.join(', ')}${showFiles.length ? `, ${showFiles.length} show script(s)` : ''}. Each fails at base ${short(slice.base.sha)} for the right reason (${[ ...new Set(gate.base.map((b) => b.kind)) ].join(', ')}).` })
-  return { out: `Froze slice ${s}'s AC tests at ${short(tip)}: ${[ ...testFiles, ...showFiles ].join(', ')}. Build the slice, then: factory-foreman slice review ${s}, then slice iterate ${s}.`, json: frozen }
+  await postSliceRecord(github, { issue: n, slice: updated, text: `**AC tests ${replacing ? `replaced** for slice ${s} (were ${short(slice.tests.commit)}), frozen` : 'frozen** for slice ' + s} at ${short(tip)}: ${testFiles.length} test file(s) covering ${plan.acs.join(', ')}${showFiles.length ? `, ${showFiles.length} show script(s)` : ''}. Each fails at base ${short(slice.base.sha)} for the right reason (${[ ...new Set(gate.base.map((b) => b.kind)) ].join(', ')}).` })
+  return { out: `${replacing ? `Replaced slice ${s}'s AC tests (were ${short(slice.tests.commit)}); froze them` : `Froze slice ${s}'s AC tests`} at ${short(tip)}: ${[ ...testFiles, ...showFiles ].join(', ')}. Build the slice, then: factory-foreman slice review ${s}, then slice iterate ${s}.`, json: frozen }
 }
 
 // The slice's own files that base doesn't have yet: the ones a test may import before they exist.

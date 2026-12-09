@@ -66,7 +66,7 @@ export function verdict(command, depth = 0) {
     const isCli = name === 'factory-foreman' || /^cli\.m?js$/.test(name)
     const [ sub, next ] = isCli ? args(t.slice(1)) : []
     if (sub === 'approve' || sub === 'relay') return `factory-foreman ${sub} is for a person in their own terminal.`
-    if (sub === 'slice' && next === 'merge') return 'factory-foreman slice merge is for a person in their own terminal.'
+    if (sub === 'slice' && (next === 'merge' || (next === 'tests' && t.some((w) => /^--replace(=|$)/.test(w))))) return `factory-foreman slice ${next === 'merge' ? 'merge' : 'tests --replace'} is for a person in their own terminal.`
     if (name !== 'gh') continue
     const [ group, action, path ] = args(t.slice(1))
     if (group === 'pr' && (action === 'review' || action === 'merge')) return `gh pr ${action} is for a person in their own terminal.`

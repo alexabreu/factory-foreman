@@ -12,7 +12,7 @@ import { test } from 'node:test'
 import { main } from '../src/cli.mjs'
 import { PUBLISHER } from '../src/github/publish.mjs'
 import { DEFAULTS } from '../src/config/load.mjs'
-import { asserts, classify, parseJUnit } from '../src/slices/gate.mjs'
+import { acGate, asserts, classify, parseJUnit } from '../src/slices/gate.mjs'
 import { loadProviders } from '../src/evidence/providers.mjs'
 import { checkSettlements, namedFindings } from '../src/review/briefs.mjs'
 import { acsIn, affectedSlices } from '../src/slices/plan.mjs'
@@ -299,6 +299,69 @@ test('slice review save takes a bare list of findings when the slice has one rev
   assert.match(checkSettlements({}, [ 'a' ], { bare: true })[0], /, or just the list of findings\.$/)
   // A Shape or Design save takes only the named form, so it doesn't offer the list.
   assert.match(checkSettlements([], [ 'a' ])[0], /needs \{ "reviewers": \{ "<name>": \[ … \] \} \}\.$/)
+})
+
+test('slice tests --replace: a person swaps frozen tests before the build is pushed, through the same base check', async () => {
+  const f = await feature()
+  const { ana, world } = f
+  await frozenSlice1(f)
+  const first = ana.g('rev-parse', 'HEAD')
+  // A person at a terminal confirms; an agent's shell is refused.
+  const person = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: true, prompt: async () => 'y' }))
+  const replace = [ 'slice', 'tests', '1', '--save', '--replace' ]
+  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /already frozen .*--save --replace replaces them/)
+  assert.match((await person(...replace)).err, /still at the frozen tests/)
+  put(ana, 'e2e/AC-1.ac.mjs', `${TEST_1}// fixed\n`)
+  ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
+  assert.match((await ana.run(...replace)).err, /Replacing frozen AC tests must be confirmed by a person/)
+  // A local build on top: the tests must still be the slice's only commit.
+  put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
+  commit(ana, 'counter', 'src/counter.mjs')
+  assert.match((await person(...replace)).err, /must be the slice's first commit, alone/)
+  ana.g('reset', '-q', '--hard', 'HEAD~1')
+  // A replacement that passes at base is refused like any test.
+  put(ana, 'e2e/AC-1.ac.mjs', "export default [ { name: 'AC-1: always fine', run: () => {} } ]\n")
+  ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
+  assert.match((await person(...replace)).err, /"AC-1: always fine" already passes/)
+  put(ana, 'e2e/AC-1.ac.mjs', `${TEST_1}// fixed\n`)
+  ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
+  const second = ana.g('rev-parse', 'HEAD')
+  // A card tap relayed: only with the person's opt-in that names replacing tests, and only for the commit the card showed.
+  const home = mkdtempSync(join(tmpdir(), 'ff-home-'))
+  const agent = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: false, env: { ...ana.ctx().env, CLAUDECODE: '1', FACTORY_FOREMAN_USER_DIR: home } }))
+  const tap = (commit) => [ ...replace, '--relayed', 'claude-app:card-9', '--tapped-at', '2026-01-02T03:04:05Z', '--expect', `replace:${commit.slice(0, 7)}`, '--as', 'ana' ]
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app' ] } }), { mode: 0o600 })
+  assert.match((await agent(...tap(second))).err, /turned on claude-app before it covered replacing frozen tests/)
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app' ], relayReplace: [ 'claude-app' ] } }), { mode: 0o600 })
+  assert.match((await agent(...tap(first))).err, /isn't what this would replace now/)
+  assert.match((await agent(...tap(second).map((w) => w.replace(/^replace:/, 'approve:')))).err, /asked to approve, not to replace/)
+  const relayed = JSON.parse(ok(await agent(...tap(second), '--json')).out)
+  assert.equal(relayed.commit, second)
+  assert.deepEqual(relayed.replaced, [ { commit: first, via: 'relayed:claude-app', ref: 'card-9', tappedAt: '2026-01-02T03:04:05.000Z' } ])
+  assert.equal(f.origin('rev-parse', 'factory-foreman/7-slice-1'), second)
+  const pr = [ ...world.issues.values() ].find((i) => i.pr?.head === 'factory-foreman/7-slice-1')
+  assert.ok(pr.comments.some((c) => c.body.includes(`**AC tests replaced** for slice 1 (were ${first.slice(0, 7)})`)))
+  // Again, from a terminal: the list of replaced commits grows.
+  put(ana, 'e2e/AC-1.ac.mjs', `${TEST_1}// fixed again\n`)
+  ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
+  const third = ana.g('rev-parse', 'HEAD')
+  // The person is asked before any test runs, and what's pushed is what they saw, even if HEAD moves meanwhile.
+  const asked = []
+  const gated = []
+  const slow = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: true, acGate: (...a) => { gated.push(a[1].testsCommit); return acGate(...a) }, prompt: async (q) => { asked.push(`${q} [gate runs so far: ${gated.length}]`); ana.g('commit', '-q', '--allow-empty', '-m', 'moved'); return 'y' } }))
+  const replaced = JSON.parse(ok(await slow(...replace, '--json')).out)
+  assert.match(asked.join('\n'), /\[gate runs so far: 0\]/)
+  assert.deepEqual(gated, [ third ])
+  assert.match(asked.join('\n'), /after your yes they go through the base check/)
+  assert.equal(replaced.commit, third)
+  assert.deepEqual(replaced.replaced.map((r) => [ r.commit, r.via ]), [ [ first, 'relayed:claude-app' ], [ second, 'terminal' ] ])
+  assert.equal(f.origin('rev-parse', 'factory-foreman/7-slice-1'), third)
+  // Once the build is pushed and iterated, the tests stay as they are.
+  put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
+  commit(ana, 'counter', 'src/counter.mjs')
+  await reviewed(ana, 1)
+  ok(await ana.run('slice', 'iterate', '1'))
+  assert.match((await person(...replace)).err, /has 1 iteration\(s\), so its AC tests stay as frozen/)
 })
 
 test('slice tests freezes AC tests added to a file of earlier tests: only the tests it adds must fail at base', async () => {

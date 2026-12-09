@@ -46,8 +46,8 @@ const plain = (command, lex) => {
   const cmds = lex(command, nested)
   return cmds.length === 1 && !nested.length ? cliArgs(cmds[0]) : null
 }
-const PLAIN = 'To be asked about it in the chat, run the approval or merge as one plain command: `factory-foreman approve …` (or slice merge), with nothing before it and no chains, pipes, redirects, variables or comments.'
-const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so approvals and merges are refused here. Switch to default mode, or run it in your own terminal.`
+const PLAIN = 'To be asked about it in the chat, run it as one plain command: `factory-foreman approve …` (or slice merge, or slice tests --replace), with nothing before it and no chains, pipes, redirects, variables or comments.'
+const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so approvals, merges and test replacements are refused here. Switch to default mode, or run it in your own terminal.`
 
 // The CLI the hook runs: the person's choice (FACTORY_FOREMAN_CLI) or the one on
 // Claude Code's own PATH. Never one in the repo, which the agent could have
@@ -64,7 +64,7 @@ const cleanEnv = (extra) => Object.fromEntries([ ...Object.entries(process.env).
 // again, or anyone repeating it) is asked about again, with the ticket's own
 // description: a ticket alone never approves without a person answering.
 function askAgain(payload, nonce) {
-  let summary = 'a factory-foreman approval or merge'
+  let summary = 'a factory-foreman approval, merge or test replacement'
   try { summary = JSON.parse(readFileSync(join(asksDir(), `${nonce}.json`), 'utf8')).summary ?? summary } catch { /* described by the command alone */ }
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `${summary}\n\nAllow confirms it as you: it's posted under your GitHub login. Deny leaves it undone.` } }
 }
@@ -90,7 +90,7 @@ export function chatDecision(payload, command, reason, { lex }) {
     if (!ASKS.includes(payload.permission_mode)) return { refuse: modeRefusal(payload.permission_mode) }
     return plain(ticket[2], lex) ? { ask: askAgain(payload, ticket[1]) } : { refuse: PLAIN }
   }
-  if (!/^factory-foreman (approve|slice merge) is for a person/.test(reason ?? '')) return null
+  if (!/^factory-foreman (approve|slice merge|slice tests --replace) is for a person/.test(reason ?? '')) return null
   if (!ASKS.includes(payload.permission_mode)) return { refuse: modeRefusal(payload.permission_mode) }
   const args = plain(command, lex)
   return args ? chatAsk(payload, args) : { refuse: PLAIN }
@@ -106,22 +106,25 @@ const userDir = () => process.env.FACTORY_FOREMAN_USER_DIR || join(homedir(), '.
 // file, not a link or writable by others, and no reserved names. The hook has
 // no dependencies, so the rule is repeated here and a test keeps the two equal.
 const RESERVED = new Set([ 'terminal', 'chat', 'claude-code-ask', 'relayed' ])
-const relayChannels = () => {
+const relayChannels = (action = 'approve') => {
   try {
     const file = join(userDir(), 'config.json'); const st = lstatSync(file)
     if (!st.isFile() || (st.mode & 0o022) || (process.getuid && st.uid !== process.getuid())) return []
-    const list = JSON.parse(readFileSync(file, 'utf8'))?.approvals?.relay
-    return Array.isArray(list) ? list.filter((c) => typeof c === 'string' && /^[\w-]{1,40}$/.test(c) && !RESERVED.has(c)) : []
+    const approvals = JSON.parse(readFileSync(file, 'utf8'))?.approvals
+    const named = (list) => (Array.isArray(list) ? list.filter((c) => typeof c === 'string' && /^[\w-]{1,40}$/.test(c) && !RESERVED.has(c)) : [])
+    const on = named(approvals?.relay)
+    return action === 'replace' ? on.filter((c) => named(approvals?.relayReplace).includes(c)) : on
   } catch { return [] }
 }
 export function relayedAllowed(command, { lex }) {
   if (typeof command !== 'string' || !/^\s*factory-foreman\s/.test(command)) return false
   const args = plain(command, lex)
   if (!args || args.some((w) => w === '--' || /[*?[\]{}~]/.test(w))) return false
-  if (!(args[0] === 'approve' || (args[0] === 'slice' && args[1] === 'merge'))) return false
+  const action = args[0] === 'approve' ? 'approve' : args[0] === 'slice' && args[1] === 'merge' ? 'merge' : args[0] === 'slice' && args[1] === 'tests' && args.includes('--replace') ? 'replace' : null
+  if (!action) return false
   const value = (flag) => { const at = args.flatMap((w, i) => (w === flag || w.startsWith(`${flag}=`) ? [ i ] : [])); const v = at.length !== 1 ? null : args[at[0]].includes('=') ? args[at[0]].slice(flag.length + 1) : args[at[0] + 1] ?? null; return v && !v.startsWith('-') ? v : null }
   const relay = /^([\w-]{1,40}):[\w.:-]{1,200}$/.exec(value('--relayed') ?? '')
-  return Boolean(relay && /^(approve|merge):[0-9a-f]{7,64}$/i.test(value('--expect') ?? '') && /^@?[\w-]{1,39}$/.test(value('--as') ?? '') && relayChannels().includes(relay[1]))
+  return Boolean(relay && new RegExp(`^${action}:[0-9a-f]{7,64}$`, 'i').test(value('--expect') ?? '') && /^@?[\w-]{1,39}$/.test(value('--as') ?? '') && relayChannels(action).includes(relay[1]))
 }
 // The person's own factory-foreman settings and tickets aren't the agent's to
 // write. A file edit is checked by its paths only: Claude Code's Write/Edit

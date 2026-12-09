@@ -40,14 +40,16 @@ export async function relay(ctx, { positionals }) {
     if (!object(config) || (config.approvals !== undefined && !object(config.approvals))) throw new Refusal(`${file} isn't the settings factory-foreman expects; fix it by hand first.`)
   }
   const list = Array.isArray(config.approvals?.relay) ? config.approvals.relay : []
+  const replaces = Array.isArray(config.approvals?.relayReplace) ? config.approvals.relayReplace : []
   // On "already" only when it's in effect: a file others could write is ignored, so it's rewritten.
-  if (state === 'on' ? relayChannels(ctx.env).includes(channel) : !list.includes(channel)) {
+  // An older opt-in (approve and merge only) is asked again, with what it now covers.
+  if (state === 'on' ? relayChannels(ctx.env, 'replace').includes(channel) : !list.includes(channel) && !replaces.includes(channel)) {
     return { out: `Approvals relayed from ${channel} are already ${state}.`, json: { channel, state, changed: false } }
   }
 
   const what = state === 'on'
     ? [
-        `When you tap Approve on a ${channel} card, an agent will approve a Shape, a Design or a slice, and merge a slice, under your GitHub login.`,
+        `When you tap Approve on a ${channel} card, an agent will approve a Shape, a Design or a slice, merge a slice, or replace a slice's frozen tests before its build, under your GitHub login.`,
         'Nothing checks the tap itself: the record says the agent relayed it, with the card and when you tapped.',
         `Turn it off any time with: factory-foreman relay off ${channel}`,
       ].join('\n')
@@ -56,7 +58,8 @@ export async function relay(ctx, { positionals }) {
   try { answer = await ctx.prompt(`${what}\nTurn approvals from ${channel} ${state}? [y/N] `) } catch { /* closed input is a no */ }
   if (!/^y(es)?$/i.test(String(answer ?? '').trim())) return { out: 'Nothing changed.', json: { channel, state, changed: false } }
 
-  const next = { ...config, approvals: { ...config.approvals, relay: state === 'on' ? [ ...list.filter((c) => c !== channel), channel ] : list.filter((c) => c !== channel) } }
+  const toggle = (l) => (state === 'on' ? [ ...l.filter((c) => c !== channel), channel ] : l.filter((c) => c !== channel))
+  const next = { ...config, approvals: { ...config.approvals, relay: toggle(list), relayReplace: toggle(replaces) } }
   settingsFolder(dirname(file))
   const tmp = `${file}.${randomBytes(8).toString('hex')}.tmp`
   try {

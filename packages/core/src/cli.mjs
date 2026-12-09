@@ -126,7 +126,7 @@ export async function main(argv, makeContext = context) {
   if (!command || command === '--help' || command === 'help') return { code: 0, out: HELP }
   const run = COMMANDS[command]
   if (!run) return { code: 1, err: `Unknown command "${command}". Run factory-foreman --help.` }
-  const args = parseArgs(rest, { booleans: [ 'json', 'blocking', 'reset', 'extract', 'headless', 'save' ] })
+  const args = parseArgs(rest, { booleans: [ 'json', 'blocking', 'reset', 'extract', 'headless', 'save', 'replace' ] })
   try {
     const ctx = makeContext({ flags: args.flags })
     let result
