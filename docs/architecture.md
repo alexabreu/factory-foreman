@@ -60,6 +60,7 @@ own CLI. APM deploys the skill and agents into a repo when it wants them pinned,
 sequenceDiagram
   actor P as Person
   participant A as Agent
+  participant X as Harness
   participant C as CLI
   participant R as Reviewer subagents
   participant G as GitHub
@@ -73,18 +74,20 @@ sequenceDiagram
   A->>C: review save (every finding settled)
   A->>C: checkpoint shape
   C->>G: as the App: Shape vN, Changelog, Decisions, issue body, record
-  A->>C: approve shape vN
-  C-->>P: Allow? (harness permission prompt)
-  P->>C: Allow
+  A->>X: approve shape vN
+  X-->>P: Allow? (its own permission prompt)
+  P->>X: Allow
+  X->>C: approve shape vN
   C->>G: as the person: approval record
   Note over A,C: Design follows the same loop, plus wireframes
   A->>C: slice open 1, slice tests 1 --save
   A->>A: build the slice
   A->>C: slice review 1, slice review save 1, slice iterate
   C->>G: as the person: push and tag. As the App: iteration comment with evidence
-  A->>C: approve slice 1
-  C-->>P: Allow?
-  P->>C: Allow
+  A->>X: approve slice 1
+  X-->>P: Allow?
+  P->>X: Allow
+  X->>C: approve slice 1
   C->>G: as the person: slice approval, and the merge if CI is already green
 ```
 
