@@ -108,8 +108,8 @@ are still preview in `gh`, so the calls stay in `github/gh.mjs` behind one funct
 
 Run 12 Nov 2026 on `alexabreu/alexabreu-factory-foreman-sample`, on `spike/` branches, with gh **2.103.2** and
 gh-stack **v0.3.0**, using the developer's own login. Only the findings still in use are kept here: S1 (stacked
-PRs) and S5 (OpenSpec). S2 and S6 (media and the App token) were superseded by D60 and D66, which record their
-conclusions; S3 and S4 weren't run.
+PRs, with S2's stack-link result) and S5 (OpenSpec). The rest of S2 and S6 (media and the App token) was
+superseded by D60 and D66, which record their conclusions; S3 and S4 weren't run.
 
 ## S1. `gh stack` with a feature branch as trunk
 
