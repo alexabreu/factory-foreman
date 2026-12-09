@@ -20,7 +20,7 @@ import { evidenceSection, loadProviders } from '../evidence/providers.mjs'
 import { Refusal } from '../errors.mjs'
 import { isApproved, sliceApprovers } from '../issue/records.mjs'
 import { inert, setSection, updateBody } from '../issue/sections.mjs'
-import { SEVERITIES, checkSettlements } from '../review/briefs.mjs'
+import { SEVERITIES, checkSettlements, namedFindings } from '../review/briefs.mjs'
 import { runChecks } from '../slices/checks.mjs'
 import { acGate } from '../slices/gate.mjs'
 import { acsIn, issueBranch, iterationTag, sliceBranch, slicePlan } from '../slices/plan.mjs'
@@ -304,7 +304,7 @@ async function review(ctx, { positionals, flags }) {
   if (saving) {
     if (typeof flags.findings !== 'string') throw new Refusal(`Name the settled findings: factory-foreman slice review save ${s} --findings <file>.`)
     let findings
-    try { findings = JSON.parse(readFileSync(flags.findings, 'utf8')) } catch (error) { throw new Refusal(`Can't read ${flags.findings} as JSON: ${error.message}`) }
+    try { findings = namedFindings(JSON.parse(readFileSync(flags.findings, 'utf8')), reviewers) } catch (error) { throw new Refusal(`Can't read ${flags.findings} as JSON: ${error.message}`) }
     const problems = checkSettlements(findings, reviewers)
     if (problems.length) throw new Refusal(`The review can't be saved yet:\n  - ${problems.join('\n  - ')}`, { problems })
     mkdirSync(join(ctx.stateDir(), 'reviews'), { recursive: true })

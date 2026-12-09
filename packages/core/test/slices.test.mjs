@@ -14,6 +14,7 @@ import { PUBLISHER } from '../src/github/publish.mjs'
 import { DEFAULTS } from '../src/config/load.mjs'
 import { asserts, classify, parseJUnit } from '../src/slices/gate.mjs'
 import { loadProviders } from '../src/evidence/providers.mjs'
+import { checkSettlements, namedFindings } from '../src/review/briefs.mjs'
 import { acsIn, affectedSlices } from '../src/slices/plan.mjs'
 import { stateDir, worktreeDraftPath } from '../src/state/local.mjs'
 import { parseDraft } from '../src/steps/structure.mjs'
@@ -280,6 +281,22 @@ test('slice iterate: the AC gate passes a test failing on a missing file the sli
   await reviewed(ana, 1)
   assert.equal(JSON.parse(ok(await ana.run('slice', 'iterate', '--json')).out).iteration.k, 2)
   assert.equal(world.tags.get('factory-foreman/7/slice-1/iter-2'), ana.g('rev-parse', 'HEAD'))
+})
+
+test('slice review save takes a bare list of findings when the slice has one reviewer', async () => {
+  const f = await feature()
+  const { ana } = f
+  await frozenSlice1(f)
+  put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
+  commit(ana, 'counter', 'src/counter.mjs')
+  const file = join(ana.cwd, '..', `bare-${Date.now()}.json`)
+  writeFileSync(file, JSON.stringify([ { id: 'F1', severity: 'minor', text: 'Name the export' } ]))
+  assert.match((await ana.run('slice', 'review', 'save', '1', '--findings', file)).err, /code-reviewer finding F1 isn't settled/)
+  writeFileSync(file, JSON.stringify([ { id: 'F1', severity: 'minor', text: 'Name the export', settlement: 'overruled', reason: 'It is named' } ]))
+  ok(await ana.run('slice', 'review', 'save', '1', '--findings', file))
+  assert.deepEqual(namedFindings([], [ 'a', 'b' ]), [])
+  assert.match(checkSettlements([], [ 'a', 'b' ])[0], /needs \{ "reviewers": \{ "<name>": \[ … \] \} \}\.$/)
+  assert.match(checkSettlements({}, [ 'a' ])[0], /, or just the list of findings\.$/)
 })
 
 test('slice tests freezes AC tests added to a file of earlier tests: only the tests it adds must fail at base', async () => {

@@ -26,8 +26,9 @@ first and are frozen; the code then has to make them pass.
 3. Build the slice in its own files (the Design lists them) plus the repo's
    shared files. Commit.
 4. `factory-foreman slice review <n>`: run each brief as a subagent, settle
-   every finding with the person, then `slice review save <n> --findings <file>`.
-   A new commit needs a new review.
+   every finding with the person, then `slice review save <n> --findings <file>`
+   (`{ "reviewers": { "<name>": [ … ] } }`, or just the list when there's one
+   reviewer). A new commit needs a new review.
 5. `factory-foreman slice iterate`. If it refuses, fix what it lists:
    - the AC gate: each test must fail at the slice's base only because the
      slice isn't built yet (an assertion, an import of a file the slice adds, or
