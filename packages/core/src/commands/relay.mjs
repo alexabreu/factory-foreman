@@ -8,6 +8,7 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writ
 import { dirname } from 'node:path'
 import { Refusal } from '../errors.mjs'
 import { RESERVED, relayChannels, userConfigFile } from '../approval/ask.mjs'
+import { claudeRelayPlan, writeClaudeSettings } from '../approval/claude-settings.mjs'
 import { agentShell } from '../state/local.mjs'
 
 const ownedBy = (st) => !process.getuid || st.uid === process.getuid()
@@ -42,8 +43,11 @@ export async function relay(ctx, { positionals }) {
   const list = Array.isArray(config.approvals?.relay) ? config.approvals.relay : []
   const replaces = Array.isArray(config.approvals?.relayReplace) ? config.approvals.relayReplace : []
   // On "already" only when it's in effect: a file others could write is ignored, so it's rewritten.
+  // Claude Code's safety check is told too, in the person's own Claude Code settings.
+  const claude = claudeRelayPlan(ctx.env, channel, state === 'on')
+  const claudeDone = claude.same || claude.why
   // An older opt-in (approve and merge only) is asked again, with what it now covers.
-  if (state === 'on' ? relayChannels(ctx.env, 'replace').includes(channel) : !list.includes(channel) && !replaces.includes(channel)) {
+  if (claudeDone && (state === 'on' ? relayChannels(ctx.env, 'replace').includes(channel) : !list.includes(channel) && !replaces.includes(channel))) {
     return { out: `Approvals relayed from ${channel} are already ${state}.`, json: { channel, state, changed: false } }
   }
 
@@ -51,9 +55,10 @@ export async function relay(ctx, { positionals }) {
     ? [
         `When you tap Approve on a ${channel} card, an agent will approve a Shape, a Design or a slice, merge a slice, or replace a slice's frozen tests before its build, under your GitHub login.`,
         'Nothing checks the tap itself: the record says the agent relayed it, with the card and when you tapped.',
+        claude.why ? `Claude Code's safety check may still stop a relayed tap until you also say so in the chat: ${claude.why}, so it isn't changed.` : claude.same ? null : `So Claude Code's safety check lets a relayed tap through, a rule is added to ${claude.file} (autoMode allow; nothing else changes).`,
         `Turn it off any time with: factory-foreman relay off ${channel}`,
-      ].join('\n')
-    : `Approvals relayed from ${channel} stop; you approve in a terminal again.`
+      ].filter(Boolean).join('\n')
+    : `Approvals relayed from ${channel} stop; you approve in a terminal again.${claude.settings ? ` Its rule comes out of ${claude.file}.` : ''}`
   let answer = ''
   try { answer = await ctx.prompt(`${what}\nTurn approvals from ${channel} ${state}? [y/N] `) } catch { /* closed input is a no */ }
   if (!/^y(es)?$/i.test(String(answer ?? '').trim())) return { out: 'Nothing changed.', json: { channel, state, changed: false } }
@@ -68,5 +73,6 @@ export async function relay(ctx, { positionals }) {
   } finally {
     rmSync(tmp, { force: true })
   }
-  return { out: `Approvals relayed from ${channel} are ${state}.`, json: { channel, state, changed: true } }
+  if (claude.settings) writeClaudeSettings(claude)
+  return { out: `Approvals relayed from ${channel} are ${state}.${claude.why ? ` Claude Code's settings weren't changed: ${claude.why}.` : ''}`, json: { channel, state, changed: true, claudeSettings: claude.settings ? claude.file : null } }
 }
