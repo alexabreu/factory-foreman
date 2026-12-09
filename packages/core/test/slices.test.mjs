@@ -343,7 +343,11 @@ test('slice tests --replace: a person swaps frozen tests before the build is pus
   put(ana, 'e2e/AC-1.ac.mjs', `${TEST_1}// fixed again\n`)
   ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
   const third = ana.g('rev-parse', 'HEAD')
-  const replaced = JSON.parse(ok(await person(...replace, '--json')).out)
+  // The person is asked before any test runs, and what's pushed is what they saw, even if HEAD moves meanwhile.
+  const asked = []
+  const slow = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: true, prompt: async (q) => { asked.push(q); ana.g('commit', '-q', '--allow-empty', '-m', 'moved'); return 'y' } }))
+  const replaced = JSON.parse(ok(await slow(...replace, '--json')).out)
+  assert.match(asked.join('\n'), /after your yes they go through the base check/)
   assert.equal(replaced.commit, third)
   assert.deepEqual(replaced.replaced.map((r) => [ r.commit, r.via ]), [ [ first, 'relayed:claude-app' ], [ second, 'terminal' ] ])
   assert.equal(f.origin('rev-parse', 'factory-foreman/7-slice-1'), third)

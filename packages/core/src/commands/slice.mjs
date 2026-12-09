@@ -281,16 +281,19 @@ async function tests(ctx, { positionals, flags, argv = [] }) {
   for (const ac of plan.visual) if (!shown.has(ac)) problems.push(`${ac} is visual and has no show script.`)
   if (problems.length) throw new Refusal(`Slice ${s}'s AC tests can't be frozen yet:\n  - ${problems.join('\n  - ')}`, { problems })
 
+  // A person confirms before anything runs: the chat hook asks from outside the
+  // agent's sandbox, so it never runs the agent's tests. The base check follows.
+  let how = null
+  if (replacing) {
+    const actor = await github.viewer()
+    how = await confirm(ctx, { flags, argv, bind: `replace-tests:${github.repo}:${n}:${s}:${slice.tests.commit}:${tip}`, summary: `Slice ${s} of #${n}: replace its frozen AC tests ${short(slice.tests.commit)} with ${short(tip)} (${testFiles.join(', ')}). Nothing is built on origin yet. Read the new tests first; after your yes they go through the base check, and nothing is replaced unless each fails at base for the right reason.`, question: `Replace slice ${s}'s AC tests with ${short(tip)}?`, action: 'replace', expect: tip, actor, no: 'Not replaced.' })
+    if (how.describe) return how.describe
+  }
+
   // Before freezing: each test must fail at base for a reason the slice fixes.
   const owned = await ownedNew(ctx, plan, slice.base.sha)
   const gate = await (ctx.acGate ?? acGate)(ctx, { base: slice.base.sha, tests: testFiles, testsCommit: tip, owned, testIds: plan.testIds, acs: plan.acs, config, baseOnly: true })
   if (!gate.ok) throw new Refusal(`Slice ${s}'s AC tests don't fail at base for the right reasons, so they can't be frozen:\n  - ${gate.problems.join('\n  - ')}\nFix the tests (a new tests commit replacing this one) and save again.`, { gate })
-  let how = null
-  if (replacing) {
-    const actor = await github.viewer()
-    how = await confirm(ctx, { flags, argv, bind: `replace-tests:${github.repo}:${n}:${s}:${slice.tests.commit}:${tip}`, summary: `Slice ${s} of #${n}: replace its frozen AC tests ${short(slice.tests.commit)} with ${short(tip)} (${testFiles.join(', ')}). Nothing is built on origin yet, and each new test fails at base for the right reason. Read the new tests first.`, question: `Replace slice ${s}'s AC tests with ${short(tip)}?`, action: 'replace', expect: tip, actor, no: 'Not replaced.' })
-    if (how.describe) return how.describe
-  }
 
   await git(ctx, [ 'push', '--quiet', ...(replacing ? [ `--force-with-lease=refs/heads/${slice.branch}:${slice.tests.commit}` ] : []), 'origin', `${tip}:refs/heads/${slice.branch}` ], `Pushing ${slice.branch}`)
   const frozen = { commit: tip, ...(replacing ? { replaced: [ ...(slice.tests.replaced ?? []), { commit: slice.tests.commit, via: how.channel ? `relayed:${how.channel}` : how.via, ...(how.channel ? { ref: how.ref, tappedAt: how.tappedAt } : {}) } ] } : {}), files: Object.fromEntries(testFiles.map((f) => [ f, sha256(contents[f]) ])), show: Object.fromEntries(showFiles.map((f) => [ f, sha256(contents[f]) ])) }

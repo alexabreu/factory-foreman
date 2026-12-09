@@ -46,8 +46,8 @@ const plain = (command, lex) => {
   const cmds = lex(command, nested)
   return cmds.length === 1 && !nested.length ? cliArgs(cmds[0]) : null
 }
-const PLAIN = 'To be asked about it in the chat, run the approval or merge as one plain command: `factory-foreman approve …` (or slice merge), with nothing before it and no chains, pipes, redirects, variables or comments.'
-const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so approvals and merges are refused here. Switch to default mode, or run it in your own terminal.`
+const PLAIN = 'To be asked about it in the chat, run it as one plain command: `factory-foreman approve …` (or slice merge, or slice tests --replace), with nothing before it and no chains, pipes, redirects, variables or comments.'
+const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so approvals, merges and test replacements are refused here. Switch to default mode, or run it in your own terminal.`
 
 // The CLI the hook runs: the person's choice (FACTORY_FOREMAN_CLI) or the one on
 // Claude Code's own PATH. Never one in the repo, which the agent could have
@@ -64,7 +64,7 @@ const cleanEnv = (extra) => Object.fromEntries([ ...Object.entries(process.env).
 // again, or anyone repeating it) is asked about again, with the ticket's own
 // description: a ticket alone never approves without a person answering.
 function askAgain(payload, nonce) {
-  let summary = 'a factory-foreman approval or merge'
+  let summary = 'a factory-foreman approval, merge or test replacement'
   try { summary = JSON.parse(readFileSync(join(asksDir(), `${nonce}.json`), 'utf8')).summary ?? summary } catch { /* described by the command alone */ }
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `${summary}\n\nAllow confirms it as you: it's posted under your GitHub login. Deny leaves it undone.` } }
 }
