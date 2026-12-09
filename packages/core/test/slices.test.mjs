@@ -326,7 +326,7 @@ test('slice tests --replace: a person swaps frozen tests before the build is pus
   put(ana, 'e2e/AC-1.ac.mjs', `${TEST_1}// fixed\n`)
   ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
   const second = ana.g('rev-parse', 'HEAD')
-  // A card tap relayed by an agent doesn't replace tests (D67): its shell is refused before anything runs.
+  // An agent's shell can't replace tests, whatever it claims about a card (D67): it's refused before anything runs.
   const home = mkdtempSync(join(tmpdir(), 'ff-home-'))
   writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app' ], relayReplace: [ 'claude-app' ] } }), { mode: 0o600 })
   const agent = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: false, env: { ...ana.ctx().env, CLAUDECODE: '1', FACTORY_FOREMAN_USER_DIR: home } }))
@@ -590,25 +590,6 @@ test('chat approval: the hook\'s describe run writes a one-shot ticket; the allo
   assert.match(pr1.comments.at(-1).body, /Slice 1 merged.* \(confirmed in the chat\)/)
   // Replaying the used ticket is refused (the slice is merged too, which is refused first).
   assert.match((await inChat({ ...agentEnv, FACTORY_FOREMAN_ASK: again.nonce }).run('approve', 'slice', '1')).err, /isn't open|ticket is gone/)
-})
-
-test('a relayed card tap doesn\'t approve (D67): an agent\'s shell is refused, even with the person\'s old opt-in', async () => {
-  const f = await feature()
-  const { ana, world } = f
-  await frozenSlice1(f)
-  put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
-  commit(ana, 'counter', 'src/counter.mjs')
-  await reviewed(ana, 1)
-  ok(await ana.run('slice', 'iterate', '1'))
-  const head = ana.g('rev-parse', 'HEAD')
-  const pr1 = [ ...world.issues.values() ].find((i) => i.pr?.head === 'factory-foreman/7-slice-1')
-  world.checks = new Map([ [ head, [ { name: 'CI', state: 'success' } ] ] ])
-  const home = mkdtempSync(join(tmpdir(), 'ff-home-'))
-  const agent = (env) => { const d = developer(world, 'ana', { isTTY: false }); const base = d.ctx; d.ctx = () => ({ ...base(), env: { CLAUDECODE: '1', FACTORY_FOREMAN_USER_DIR: home, ...env } }); d.run = (...argv) => main(argv, d.ctx); return d }
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app' ] } }), { mode: 0o600 })
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-01-02T03:04:05Z', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana')).err, /must be confirmed by a person/)
-  assert.equal(pr1.comments.filter((c) => c.login === 'ana').length, 0)
-  assert.ok(!pr1.pr.merged)
 })
 
 test('chat approval: a change between the prompt and the run is refused, and tickets expire', async () => {

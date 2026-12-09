@@ -16,6 +16,12 @@ test('refuses an unknown command with exit code 1', async () => {
   assert.equal((await main([ 'nope' ])).code, 1)
 })
 
+test('the retired relay command says approvals moved to the app\'s Allow (D67)', async () => {
+  const out = await main([ 'relay', 'on', 'claude-app' ])
+  assert.equal(out.code, 1)
+  assert.match(out.err, /Relayed card approvals were removed \(D67\): approve by tapping Allow/)
+})
+
 test('runs as a bin', () => {
   const out = execFileSync(process.execPath, [ fileURLToPath(new URL('../src/cli.mjs', import.meta.url)), '--version' ], { encoding: 'utf8' })
   assert.equal(out.trim(), version)
