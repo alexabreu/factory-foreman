@@ -1,6 +1,7 @@
 // Show scripts: JSON a reviewer can replay to see a visual AC work.
 //   { "ac": "AC-1", "says": "…", "url": "/", "steps": [ { "fill": "new-title", "text": "Dune" }, { "click": "add" } ] }
-// Each step targets a test id. Replayed with agent-browser against the repo's
+// Each step targets a test id, or { "role": "button", "name": "Save" } for a
+// control found by its accessible name. Replayed with agent-browser against the repo's
 // preview server (config preview: { start, url, ready }).
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -8,7 +9,18 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { Refusal } from '../errors.mjs'
 
-const STEPS = { fill: (s) => [ 'fill', id(s.fill), String(s.text ?? '') ], click: (s) => [ 'click', id(s.click) ], check: (s) => [ 'check', id(s.check) ], select: (s) => [ 'select', id(s.select), String(s.value ?? '') ], wait: (s) => [ 'wait', id(s.wait) ] }
+// A target is a test id, or { "role", "name" } for a control found by its
+// accessible name (a repo whose contracts' test ids are accessible names). A
+// wait also takes milliseconds, for an app that loads before its controls exist.
+const byRole = (t) => t !== null && typeof t === 'object' && !Array.isArray(t)
+const find = (t, action, ...text) => [ 'find', 'role', String(t.role), action, ...text, '--name', String(t.name), '--exact' ]
+const STEPS = {
+  fill: (s) => byRole(s.fill) ? find(s.fill, 'fill', String(s.text ?? '')) : [ 'fill', id(s.fill), String(s.text ?? '') ],
+  click: (s) => byRole(s.click) ? find(s.click, 'click') : [ 'click', id(s.click) ],
+  check: (s) => byRole(s.check) ? find(s.check, 'check') : [ 'check', id(s.check) ],
+  select: (s) => [ 'select', id(s.select), String(s.value ?? '') ],
+  wait: (s) => [ 'wait', typeof s.wait === 'number' ? String(s.wait) : id(s.wait) ],
+}
 const id = (testId) => `[data-testid="${String(testId).replace(/["\\]/g, '\\$&')}"]`
 
 // Problems with a show script's shape, before anything runs.
@@ -19,7 +31,18 @@ export function checkShowScript(script) {
   if (!Array.isArray(script.steps) || !script.steps.length) problems.push('"steps" must be a non-empty list')
   for (const [ i, step ] of (script.steps ?? []).entries()) {
     const kinds = Object.keys(step ?? {}).filter((k) => STEPS[k])
-    if (kinds.length !== 1) problems.push(`step ${i + 1} must have exactly one of ${Object.keys(STEPS).join(', ')}`)
+    if (kinds.length !== 1) { problems.push(`step ${i + 1} must have exactly one of ${Object.keys(STEPS).join(', ')}`); continue }
+    const target = step[kinds[0]]
+    // agent-browser reads a leading -- as one of its own flags.
+    if ([ step.text, step.value, target?.name, target?.role ].some((v) => typeof v === 'string' && v.startsWith('--'))) problems.push(`step ${i + 1}: a text, name or role can't start with --`)
+    if (kinds[0] === 'wait' && typeof target === 'number') {
+      if (!Number.isInteger(target) || target < 1 || target > 60_000) problems.push(`step ${i + 1}: a wait in milliseconds must be a whole number from 1 to 60000`)
+      continue
+    }
+    if (byRole(target)) {
+      if (![ 'fill', 'click', 'check' ].includes(kinds[0])) problems.push(`step ${i + 1}: ${kinds[0]} takes a test id; only fill, click and check take { "role", "name" }`)
+      else if (typeof target.role !== 'string' || !target.role || typeof target.name !== 'string' || !target.name) problems.push(`step ${i + 1}: a { "role", "name" } target needs both, as non-empty strings`)
+    } else if (typeof target !== 'string' || !target) problems.push(`step ${i + 1}: ${kinds[0]} needs a test id, or { "role", "name" }`)
   }
   return problems
 }
