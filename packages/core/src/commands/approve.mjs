@@ -56,7 +56,7 @@ export async function approve(ctx, { positionals, flags = {}, argv = [] }) {
   if (fresh.latest?.comment.id !== info.latest.comment.id) throw new Refusal(`${title(step)} ${fresh.latest?.version ?? '?'} was posted while you were confirming, so ${version} isn't the latest any more. Read it and approve that one.`)
 
   const now = ctx.now()
-  const record = { type: 'approval', repo: github.repo, issue: n, step, version, checkpoint: info.latest.comment.id, artifact: info.latest.artifact, hash: info.latest.hash, approver, at: now.toISOString(), via: how.via, ...(how.session ? { session: how.session } : {}), ...(how.channel ? { channel: how.channel, ref: how.ref } : {}) }
+  const record = { type: 'approval', repo: github.repo, issue: n, step, version, checkpoint: info.latest.comment.id, artifact: info.latest.artifact, hash: info.latest.hash, approver, at: now.toISOString(), via: how.via, ...(how.session ? { session: how.session } : {}), ...(how.channel ? { channel: how.channel, ref: how.ref, tappedAt: how.tappedAt } : {}) }
   await github.comment(n, recordComment(`Approved **${title(step)} ${version}**.`, record), 'user')
 
   const draft = parseDraft(current.body)
@@ -105,7 +105,7 @@ async function approveSlice(ctx, which, { flags, argv }) {
   if (how.describe) return how.describe
   // A push while the person was reading moves the head: approve what they saw only.
   if ((await github.pr(slice.pr)).headRefOid !== sha) throw new Refusal(`#${slice.pr} moved while you were confirming, so ${short(sha)} isn't its head any more. Read the new head and approve that.`)
-  const record = { type: 'slice-approval', repo: github.repo, issue: n, slice: k, pr: slice.pr, head: sha, approver, at: ctx.now().toISOString(), via: how.via, ...(how.session ? { session: how.session } : {}), ...(how.channel ? { channel: how.channel, ref: how.ref } : {}) }
+  const record = { type: 'slice-approval', repo: github.repo, issue: n, slice: k, pr: slice.pr, head: sha, approver, at: ctx.now().toISOString(), via: how.via, ...(how.session ? { session: how.session } : {}), ...(how.channel ? { channel: how.channel, ref: how.ref, tappedAt: how.tappedAt } : {}) }
   await github.comment(slice.pr, recordComment(`Approved **slice ${k}** at ${short(sha)}.`, record), 'user')
   // Approving is merging, once everything slice merge needs is there.
   let ready
@@ -116,6 +116,6 @@ async function approveSlice(ctx, which, { flags, argv }) {
     return { out: `Approved slice ${k} (#${slice.pr}) at ${short(sha)}. Not merged yet: ${error.message} Once that's done, merge it (factory-foreman slice merge ${k}).`, json: { ...record, merged: false } }
   }
   if (ready.sha !== sha) return { out: `Approved slice ${k} (#${slice.pr}) at ${short(sha)}, but its head moved; not merged.`, json: { ...record, merged: false } }
-  const merged = await finishMerge(ctx, github, n, k, ready, how.channel ? `relayed:${how.channel}` : how.via)
+  const merged = await finishMerge(ctx, github, n, k, ready, how.channel ? `relayed:${how.channel}` : how.via, how)
   return { out: `Approved slice ${k} (#${slice.pr}) at ${short(sha)}. ${merged.out}`, json: { ...record, merged: true, restacked: merged.json.restacked } }
 }

@@ -473,7 +473,7 @@ test('relayed approval: with the person\'s own opt-in, an agent runs approve sli
   world.checks = new Map([ [ head, [ { name: 'CI', state: 'success' } ] ] ])
   const home = mkdtempSync(join(tmpdir(), 'ff-home-'))
   const agent = (env) => { const d = developer(world, 'ana', { isTTY: false }); const base = d.ctx; d.ctx = () => ({ ...base(), env: { CLAUDECODE: '1', FACTORY_FOREMAN_USER_DIR: home, ...env } }); d.run = (...argv) => main(argv, d.ctx); return d }
-  const relay = [ 'approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana' ]
+  const relay = [ 'approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-01-02T03:04:05Z', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana' ]
   // Not without the person's own opt-in.
   assert.match((await agent({}).run(...relay)).err, /from claude-app aren't turned on\. Only the person turns them on/)
   // A settings file someone else could write doesn't count, nor a reserved channel name.
@@ -485,19 +485,23 @@ test('relayed approval: with the person\'s own opt-in, an agent runs approve sli
   // Not in CI, not with a chat ticket too, not for another action or approver.
   assert.match((await agent({ CI: 'true' }).run(...relay)).err, /needs a person behind it/)
   assert.match((await agent({ FACTORY_FOREMAN_ASK: 'a'.repeat(32) }).run(...relay)).err, /doesn't also carry a chat ticket/)
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--expect', `merge:${head.slice(0, 7)}`, '--as', 'ana')).err, /asked to merge, not to approve/)
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ben')).err, /it's @ana here/)
+  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-01-02T03:04:05Z', '--expect', `merge:${head.slice(0, 7)}`, '--as', 'ana')).err, /asked to merge, not to approve/)
+  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-01-02T03:04:05Z', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ben')).err, /it's @ana here/)
   // Not for a channel they didn't list, not without what they were shown, not if it changed.
   assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'slack:x', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana')).err, /from slack aren't turned on/)
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--as', 'ana')).err, /Pass --expect/)
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--expect', 'approve:deadbeef', '--as', 'ana')).err, /isn't what this would approve now/)
+  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-01-02T03:04:05Z', '--as', 'ana')).err, /Pass --expect/)
+  // Not without when they tapped, nor a time that hasn't come.
+  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana')).err, /Pass --tapped-at/)
+  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2999-01-01T00:00:00Z', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana')).err, /is in the future/)
+  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-02-30T00:00:00Z', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana')).err, /Pass --tapped-at/)
+  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-01-02T03:04:05Z', '--expect', 'approve:deadbeef', '--as', 'ana')).err, /isn't what this would approve now/)
   assert.equal(pr1.comments.filter((c) => c.login === 'ana').length, 0)
   const done = ok(await agent({}).run(...relay))
   assert.match(done.out, /Approved slice 1 .* Merged slice 1/)
   assert.deepEqual(pr1.pr.merged, { sha: head, by: 'ana' })
   const record = JSON.parse(pr1.comments.find((c) => c.login === 'ana').body.match(/record (\{.*\}) -->/)[1])
-  assert.deepEqual([ record.via, record.channel, record.ref ], [ 'relayed', 'claude-app', 'card-1' ])
-  assert.match(pr1.comments.at(-1).body, /\(confirmed in claude-app, as relayed by the agent\)/)
+  assert.deepEqual([ record.via, record.channel, record.ref, record.tappedAt ], [ 'relayed', 'claude-app', 'card-1', '2026-01-02T03:04:05.000Z' ])
+  assert.match(pr1.comments.at(-1).body, /\(confirmed in claude-app, as relayed by the agent, card card-1, tapped 2026-01-02T03:04:05.000Z\)/)
 })
 
 test('chat approval: a change between the prompt and the run is refused, and tickets expire', async () => {
