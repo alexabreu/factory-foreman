@@ -209,6 +209,19 @@ test('slice open refuses without approvals, out of order, or past the stack dept
   assert.match((await lone.run('slice', 'open', '1')).err, /need an approved Shape and Design|isn't inside a git|origin/)
 })
 
+test('slice open refuses missing test settings before any branch or PR exists', async () => {
+  const f = await feature({ config: { tests: { ac: { files: null, run: null, cwd: '.', timeout: 1000 }, show: { files: null } } } })
+  const issues = f.world.issues.size
+  assert.match((await f.ana.run('slice', 'open', '1')).err, /set tests\.ac\.files, tests\.ac\.run/)
+  assert.equal(f.origin('branch', '--list', 'factory-foreman/7-slice-1'), '')
+  assert.equal(f.world.issues.size, issues)
+  // A config only in the working tree isn't the base's: refused the same way.
+  put(f.ana, 'factory-foreman.config.json', '{ "version": 1 }\n')
+  assert.match((await f.ana.run('slice', 'open', '1')).err, /isn't committed at the slice's base/)
+  assert.equal(f.origin('branch', '--list', 'factory-foreman/7-slice-1'), '')
+  assert.equal(f.world.issues.size, issues)
+})
+
 test('slice tests briefs the test-verification-engineer, then freezes only a lone commit of tests covering every AC', async () => {
   const f = await feature()
   const { ana } = f
