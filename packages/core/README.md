@@ -5,7 +5,8 @@ anything specific to a repo comes from its `factory-foreman.config.json` and its
 `standards-*` skills.
 
 **Status: phase 2 (alpha).** Shape and Design checkpoints, reviews, amendments,
-capture and the approve guard work; slices and verify arrive in later phases.
+capture and the approve guard work; slices are in progress and the Verify step
+arrives in a later phase.
 
 Install it in Claude Code (2.1.275 or later) as a plugin, which brings the CLI,
 the hooks, the skill and the reviewer agents:
@@ -134,8 +135,9 @@ its own permission prompt: the version and its slices, or the PR's head
 commit, iteration and CI. Their Allow is the approval: it's posted under their
 GitHub login, marked `"via": "claude-code-ask"`, with digests of the chat session
 and of the tool call you allowed. `factory-foreman verify <record.json> --transcript
-<session.jsonl>` matches a record to that call in your own chat history: it shows
-the approve command really ran there, though not who tapped Allow. Approving a slice merges it
+<session.jsonl>` (the chat's own transcript, not a subagent's) matches a record to
+that call in your chat history. A match shows the record is consistent with the
+chat, not who tapped Allow: the transcript is a file on your machine. Approving a slice merges it
 once CI is green.
 
 The command must be plain: `factory-foreman approve …` (or `npx` /

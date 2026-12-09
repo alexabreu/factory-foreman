@@ -91,7 +91,7 @@ jobs:
           bin=$(echo "$out" | grep -c "claude.ai refuses a plugin with files in its bin/ folder" || true)
           # Fails closed: warnings printed in a shape this doesn't parse count as unexpected.
           # (Plugin directory warnings, such as a missing listing icon, are the catalog's and don't change the verdict.)
-          if [ "$found" -eq 0 ] && echo "$out" | grep -q "passed with warnings" && ! echo "$out" | grep -q "plugin directory warning"; then
+          if [ "$found" -eq 0 ] && { [ "$bin" -gt 0 ] || { echo "$out" | grep -q "passed with warnings" && ! echo "$out" | grep -q "plugin directory warning"; }; }; then
             echo "Couldn't count the validator's warnings"; exit 1
           fi
           [ "$found" -le "$bin" ] || { echo "Plugin warnings other than the claude.ai bin/ one: $found"; exit 1; }

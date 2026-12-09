@@ -317,6 +317,8 @@ test('in a Claude Code chat, approve and slice merge ask the person instead of r
     // Installed in the app's plugin cache, the plugin's own files are off limits too.
     const cache = join(plugin, '.claude', 'plugins', 'cache', 'factory-foreman')
     assert.equal(decide({ tool_input: { command: `cp x ${cache}/bin/factory-foreman` } }).code, 2)
+    for (const cmd of [ 'cd ~/.claude/plugins/cache && rm -rf */factory-foreman', 'D=~/.claude/plugins; rm -rf $D/cache', 'cd ~/.codex && sed -i "" s/a/b/ plugins/x/hooks.json' ]) assert.equal(decide({ tool_input: { command: cmd } }).code, 2, cmd)
+    assert.equal(decide({ tool_input: { command: 'ls ~/.claude/plugins/cache' } }), null)
     rmSync(join(bin, 'factory-foreman'))
     assert.match(claude('factory-foreman approve design v2').stderr, /can't find the plugin's own factory-foreman/)
   } finally {

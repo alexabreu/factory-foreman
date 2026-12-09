@@ -18,8 +18,8 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync } from 'n
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { NONCE, asksDir, quote } from '../../src/approval/tickets.mjs'
-export { quote }
+import { NONCE, asksDir, quote, ranDirectly } from '../../src/approval/tickets.mjs'
+export { quote, ranDirectly }
 
 // Modes where Claude Code asks the person. In auto mode the hook's "ask" goes to the person,
 // not the classifier (Claude Code's hooks docs; checked live 9 Dec: the prompt waited for a tap).
@@ -52,7 +52,12 @@ const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so 
 // Found from this file's own place in the plugin, not from the environment, which a project's settings could change.
 export const PLUGIN_ROOT = fileURLToPath(new URL('../../', import.meta.url))
 // Installed plugins live in the app's own cache; a plugin loaded from a checkout (--plugin-dir) is the developer's to edit.
-const INSTALLED = /\/\.(claude|codex)\/plugins\//
+const configDirs = () => [ process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME, join(homedir(), '.claude'), join(homedir(), '.codex') ].filter(Boolean)
+const installed = () => configDirs().some((d) => PLUGIN_ROOT.startsWith(join(resolve(d), 'plugins') + '/'))
+// A shell command that changes something under an app's plugins folder: any
+// mention of one together with a command that writes. Reads are fine.
+const WRITES = /(^|[\s;&|(`])(rm|mv|cp|ln|sed\s+-i|perl\s+-p?i|tee|chmod|chown|install|rsync|truncate|dd|curl|wget|git|unzip|tar|patch|python3?|node|cat\s*>)\b|>/
+export const touchesPlugins = (command) => /(\.claude|\.codex|CLAUDE_CONFIG_DIR|CODEX_HOME)/.test(command) && /plugins/.test(command) && WRITES.test(command)
 export function findCli() {
   const cli = join(PLUGIN_ROOT, 'bin', 'factory-foreman')
   try { accessSync(cli, constants.X_OK); return cli } catch { return null }
@@ -114,6 +119,6 @@ export function editedPaths(payload) {
 export const touchesOwnSettings = (payload) => {
   const paths = editedPaths(payload)
   if (!paths) return false
-  const roots = [ userDir(), join(homedir(), '.factory-foreman'), ...(INSTALLED.test(PLUGIN_ROOT) ? [ PLUGIN_ROOT ] : []) ].flatMap((d) => [ d, real(d) ]).map((d) => fold(`${resolve(d)}/`))
+  const roots = [ userDir(), join(homedir(), '.factory-foreman'), ...(installed() ? [ PLUGIN_ROOT ] : []) ].flatMap((d) => [ d, real(d) ]).map((d) => fold(`${resolve(d)}/`))
   return paths.some((f) => { const full = resolve(String(payload?.cwd ?? homedir()), f.replace(/^~(?=\/)/, homedir())); return [ full, real(full) ].some((p) => roots.some((r) => fold(`${p}/`).startsWith(r))) })
 }

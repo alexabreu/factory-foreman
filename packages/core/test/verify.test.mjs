@@ -41,3 +41,10 @@ test('the verify command reads a record file and a transcript', async () => {
   assert.equal(JSON.parse(ok.out).toolUse, 'toolu_9')
   assert.equal((await main([ 'verify', join(dir, 'r.json') ])).code, 2)
 })
+
+test('verify wants the approve command itself, for the record\'s issue', () => {
+  const refused = (r, t) => { try { verifyRecord(r, t); return null } catch (error) { return error.message } }
+  assert.match(refused(record, transcript('echo factory-foreman approve design v2')), /ran something else/)
+  assert.match(refused({ ...record, issue: 7 }, transcript('factory-foreman approve design v2 --issue 5')), /ran something else/)
+  assert.equal(refused({ ...record, issue: 7 }, transcript('pnpm exec factory-foreman approve design v2 --issue 7')), null)
+})

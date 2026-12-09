@@ -4,7 +4,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { ranDirectly } from '../../src/approval/tickets.mjs'
 
 const NODE = /^v(\d+)\.(\d+)/
 // The CLI's engines: ^22.18.0 || >=24.2.0.
@@ -17,13 +17,13 @@ export function problems({ cwd, version = process.version, run = spawnSync } = {
   if (!configRoot(cwd)) return []
   const out = []
   if (!nodeOk(version)) out.push(`Node ${version} is too old for factory-foreman; it needs 22.18 or later.`)
-  const gh = run('gh', [ 'auth', 'status', '--active' ], { encoding: 'utf8', timeout: 5000 })
+  const gh = run('gh', [ 'auth', 'status' ], { encoding: 'utf8', timeout: 5000 })
   if (gh.error) out.push('The GitHub CLI (gh) isn\'t installed, and factory-foreman reads and posts through it.')
   else if (gh.status !== 0) out.push('The GitHub CLI isn\'t signed in. Run `gh auth login` in a terminal.')
   return out
 }
 
-if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) { // import.meta.main is undefined before Node 22.18, the very case to report
+if (ranDirectly(import.meta)) { // on any Node: an old one is the very case to report
   let input = ''
   process.stdin.setEncoding('utf8').on('data', (c) => { input += c }).on('end', () => {
     try {
