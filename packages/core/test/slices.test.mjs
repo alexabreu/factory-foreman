@@ -299,6 +299,8 @@ test('slice review save takes a bare list of findings when the slice has one rev
   assert.match(checkSettlements({}, [ 'a' ], { bare: true })[0], /, or just the list of findings\.$/)
   // A Shape or Design save takes only the named form, so it doesn't offer the list.
   assert.match(checkSettlements([], [ 'a' ])[0], /needs \{ "reviewers": \{ "<name>": \[ … \] \} \}\.$/)
+})
+
 test('slice tests --replace: a person swaps frozen tests before the build is pushed, through the same base check', async () => {
   const f = await feature()
   const { ana, world } = f
