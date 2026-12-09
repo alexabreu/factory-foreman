@@ -1,6 +1,6 @@
 // The built-in evidence provider: each frozen show script replayed with
 // agent-browser against the app at the slice's base and at its head, with a
-// screenshot once the page is open and another where the script ends. At base
+// screenshot once the page is open and after each step. At base
 // the script is expected to stop early (the feature isn't there yet); at head
 // it must run to the end.
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -8,6 +8,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { exportAt } from '../slices/gate.mjs'
 import { replayShowScripts } from '../slices/show.mjs'
+
+// The App takes at most 100 files in one media write, and other providers'
+// evidence goes in the same write; SHOTS leaves them room but doesn't reserve it.
+// Past SHOTS screenshots, each script keeps only its page open and where it
+// ended (its last shot: the last step, or the one that failed).
+export const SHOTS = 60
+export function withinBudget(results, budget = SHOTS) {
+  const all = results.reduce((sum, r) => sum + (r.shots ?? []).length, 0)
+  if (all <= budget) return { keep: (r) => r.shots ?? [], dropped: 0 }
+  const ends = (r) => (r.shots ?? []).filter((s, i, list) => s.moment === 'open' || i === list.length - 1)
+  return { keep: ends, dropped: all - results.reduce((sum, r) => sum + ends(r).length, 0) }
+}
 
 async function scriptsOf(ctx, slice, top) {
   const scripts = []
@@ -50,10 +62,11 @@ export const agentBrowserEvidence = {
       rmSync(work, { recursive: true, force: true })
     }
     const files = []
+    const { keep, dropped } = withinBudget([ ...atBase, ...atHead ])
     for (const [ side, results ] of [ [ 'before', atBase ], [ 'after', atHead ] ]) {
       for (const r of results) {
-        for (const s of r.shots ?? []) {
-          files.push({ path: s.path, name: s.path.split('/').pop(), kind: 'image', label: `${r.ac} ${side} (${side === 'before' ? 'base' : 'head'}), ${s.moment === 'open' ? 'page open' : r.failed ? `stopped at step ${r.failed.step}` : 'last step'}` })
+        for (const s of keep(r)) {
+          files.push({ path: s.path, name: s.path.split('/').pop(), kind: 'image', label: `${r.ac} ${side} (${side === 'before' ? 'base' : 'head'}), ${s.moment === 'open' ? 'page open' : `${r.failed?.step === s.step ? 'stopped at' : 'after'} step ${s.step}: ${s.says}`}` })
         }
       }
     }
@@ -62,7 +75,7 @@ export const agentBrowserEvidence = {
       ok: !broken.length,
       files,
       links: [],
-      summary: broken.length ? `${broken.map((r) => `${r.ac} stops at step ${r.failed.step} at head: ${r.failed.error}`).join('; ')}` : `${scripts.length} show script(s) replayed at base and head${baseNote ? `; ${baseNote}` : ''}`,
+      summary: `${broken.length ? `${broken.map((r) => `${r.ac} stops at step ${r.failed.step} at head: ${r.failed.error}`).join('; ')}` : `${scripts.length} show script(s) replayed at base and head${baseNote ? `; ${baseNote}` : ''}`}${dropped ? `; ${dropped} in-between step screenshot(s) left out to stay within the upload limit` : ''}`,
     }
   },
 }
