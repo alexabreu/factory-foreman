@@ -12,7 +12,8 @@ first and are frozen; the code then has to make them pass.
    It reads only the approved Shape and Design, and writes:
    - at least one test per owned AC, with `AC-n` in the test's title or the
      file's name, finding elements only by the contracts' test ids and
-     importing only the files the contracts name;
+     importing only the files the contracts name. They can go in an existing
+     test file: there only the tests you add must fail at base;
    - one show script per visual AC: `{ "ac": "AC-1", "says": "…", "url": "/",
      "steps": [ { "fill": "<test id>", "text": "…" }, { "click": "<test id>" } ] }`.
      Where a contract's test id is a control's accessible name, a fill, click
