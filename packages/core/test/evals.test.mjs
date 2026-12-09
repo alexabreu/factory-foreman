@@ -1,6 +1,6 @@
 // The eval runner's pure parts: checks, grading, the prompt and the harness command.
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -25,7 +25,7 @@ test('grade weights criteria and summarize gives mean and spread', () => {
 test('the prompt drops front matter and includes every input; harnesses get stdin commands', () => {
   const p = prompt('---\nname: x\n---\nBe precise.', { task: 'Review.', inputs: [ 'a.md' ] }, () => 'A')
   assert.match(p, /^Be precise\.\n\n# Task\n\nReview\.\n\n<file path="a\.md">\nA\n<\/file>\n\nReply with only a JSON array of findings/u)
-  assert.deepEqual(command('claude', 'opus', '/e'), [ 'claude', '-p', '--output-format', 'json', '--setting-sources', 'project', '--disallowedTools', 'Bash,Read,Grep,Glob,Edit,Write,WebFetch,WebSearch,Task', '--model', 'opus' ])
+  assert.deepEqual(command('claude', 'opus', '/e'), [ 'claude', '-p', '--output-format', 'json', '--setting-sources', 'project', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--model', 'opus' ])
   assert.deepEqual(command('codex', undefined, '/e'), [ 'codex', 'exec', '--sandbox', 'read-only', '-C', '/e', '--skip-git-repo-check', '-' ])
   assert.throws(() => command('other'), /Unknown harness/u)
   assert.equal(parseArgs([ '--persona', 'code-reviewer', '--runs', '2' ]).runs, 2)
@@ -284,13 +284,19 @@ test('a harness runs with its tools off, from a fresh empty directory, so it can
       assert.ok(!cwd.startsWith(repo) && cwd !== process.cwd(), `${name} ran in ${cwd}`)
       assert.equal(entries, '0', `${name}'s directory is empty`)
       if (name === 'claude') {
-        const tools = args[args.indexOf('--disallowedTools') + 1].split(',')
-        for (const t of [ 'Bash', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'WebFetch', 'WebSearch', 'Task' ]) assert.ok(tools.includes(t), t)
+        // Every built-in tool off, not a list of names that a new tool could slip past; no MCP servers or skills.
+        assert.equal(args[args.indexOf('--tools') + 1], '')
+        assert.ok(args.includes('--strict-mcp-config') && args.includes('--disable-slash-commands'))
       } else {
         assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only')
         assert.ok(args.includes('--skip-git-repo-check'))
         assert.equal(args[args.indexOf('-C') + 1].replace(/^\/private/u, ''), cwd.replace(/^\/private/u, ''))
       }
     }
-  } finally { process.env.PATH = saved }
+    // A harness that isn't installed is a failed call, not a crash.
+    process.env.PATH = tmp
+    const missing = await askHarness('claude', undefined, 'prompt')
+    assert.equal(missing.code, null)
+    assert.match(missing.stderr, /couldn't run claude/u)
+  } finally { process.env.PATH = saved; rmSync(tmp, { recursive: true, force: true }) }
 })

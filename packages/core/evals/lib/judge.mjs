@@ -42,5 +42,5 @@ export function verdicts(judgeReply, replies, lineCount) {
 }
 
 // The recall checks of a case: those that look for something said. Structural
-// checks (citations, severities, status, absent-style precision) stay as code.
+// checks (citations, severities, absent-style precision) stay as code.
 export const isRecall = (criterion) => criterion.kind === 'recall' || (criterion.kind === undefined && /\bmatches\(/u.test(String(criterion.check)) && !/\babsent\(/u.test(String(criterion.check)))

@@ -1,5 +1,9 @@
 # Judge calibration, 13 Nov 2026: every disagreement
 
+> Historical. The replies were written before eval calls ran isolated (9 Dec), when a harness could read the case
+> files, and the run labels (`v9-public-contract-claude`, `v13-contract-tve-codex`…) name persona variants that
+> aren't on `main`. It calibrates the judge, which reads replies either way; it doesn't score the personas.
+
 Claude judge (default model) on 177 stored replies from the public cases only (code-reviewer and test-verification-engineer: seeded-remove-undo, seeded-toggle-all, seeded-mock-and-tautology), 171 recall verdicts. Each row: the case and rubric line, which engine wrote the reply, who passed it, the judge's quote, an excerpt of the reply around it, and my verdict after reading it.
 
 First pass: 143/171 agree (Claude-written 74/82, Codex-written 69/89); 21 judge-only passes, 7 regex-only. After the quote fix, re-checked from the stored quotes with no new judge calls: 150/171 (Claude-written 81/82, Codex-written 69/89), 21 judge-only passes, 0 regex-only.

@@ -62,20 +62,20 @@ export function prompt(agentText, scenario, readInput) {
 // under the conditions it runs in.
 export const OUTPUT = SLICE_REVIEW_OUTPUT
 
-// Built-in tools a Claude call may not use. An eval call answers from its prompt
-// alone: with tools, the model could read the case's criteria.mjs and decoys.json
-// (the answer key) from the repository. `--disallowedTools` names every built-in
-// tool that reads, writes, runs or fetches anything.
-export const CLAUDE_NO_TOOLS = [ 'Bash', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'WebFetch', 'WebSearch', 'Task' ]
+// A Claude call answers from its prompt alone: with tools, the model could read
+// the case's criteria.mjs and decoys.json (the answer key). `--tools ""` turns
+// every built-in tool off, and no MCP server, skill or command is loaded.
+export const CLAUDE_NO_TOOLS = [ '--tools', '', '--strict-mcp-config', '--disable-slash-commands' ]
 
 // The harness's command, run in `dir`: a fresh empty directory, never the repository.
 export function command(harness, model, dir) {
   // Only the project's settings: the evaluating person's own (an output style,
   // say) would change replies that the product's subagents never see. In the
   // empty directory there are no project settings either.
-  if (harness === 'claude') return [ 'claude', '-p', '--output-format', 'json', '--setting-sources', 'project', '--disallowedTools', CLAUDE_NO_TOOLS.join(','), ...(model ? [ '--model', model ] : []) ]
-  // Codex can't turn its shell off; read-only keeps it from writing, and -C starts
-  // it in the empty directory, outside any git repository.
+  if (harness === 'claude') return [ 'claude', '-p', '--output-format', 'json', '--setting-sources', 'project', ...CLAUDE_NO_TOOLS, ...(model ? [ '--model', model ] : []) ]
+  // Codex can't turn its shell off. Read-only keeps it from writing, and -C starts
+  // it in the empty directory, outside any git repository, but its shell can still
+  // read a file whose absolute path it guesses: Codex scores are less isolated.
   if (harness === 'codex') return [ 'codex', 'exec', '--sandbox', 'read-only', '-C', dir, '--skip-git-repo-check', ...(model ? [ '-m', model ] : []), '-' ]
   throw new Error(`Unknown harness ${harness}; use claude or codex`)
 }
@@ -95,6 +95,8 @@ function ask(harness, model, input, timeoutMs = 600_000) {
     const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs)
     child.stdout.on('data', (d) => { stdout += d })
     child.stderr.on('data', (d) => { stderr += d })
+    // A harness that can't start (not installed, say) is a failed call, not a crash.
+    child.on('error', (error) => { clearTimeout(timer); rmSync(dir, { recursive: true, force: true }); resolveRun({ code: null, stderr: `couldn't run ${argv[0]}: ${error.message}`, ms: Date.now() - started }) })
     child.on('close', (code, signal) => { clearTimeout(timer); rmSync(dir, { recursive: true, force: true }); resolveRun({ code, ...reply(stdout, stderr), stderr: stderr.trim() || `exit ${code ?? signal}${stdout.trim() ? `: ${stdout.trim().slice(-200)}` : ''}`, ms: Date.now() - started }) })
     child.stdin.end(input)
   })
