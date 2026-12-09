@@ -129,8 +129,11 @@ conclusions; S3 and S4 weren't run.
 - Once every slice is merged, the stack can't be extended: `gh stack add` says to start a new stack with `gh stack
   init`. So with merge-as-approved (D12), a slice built after everything below it has merged starts a new stack on
   the same feature branch. That works; the feature PR still gathers them all.
-- For the plan: the App's merge (D68) has to go through the asynchronous merge API (or `gh stack merge`), not
-  `gh pr merge` or the plain merge endpoint. Not yet tested with the App's token: that's checked when D68 is built.
+- For the plan: a stacked slice is merged with `gh stack merge <n>` or the asynchronous merge API, never `gh pr
+  merge`. Neither was tried with the App's token.
+- From S2 (the rest of S2 is superseded): the App opened a second PR (#10) on top of #9, then `gh stack link --base
+  main 9 10`, run with the App's token in the workflow (no local stack state), linked them as stack #11. So the
+  developer's login pushes the slice branches, and the workflow opens the PRs as the App and stacks them.
 
 ## S5. OpenSpec deltas
 
