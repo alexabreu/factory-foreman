@@ -1,6 +1,6 @@
 // The built-in evidence provider: each frozen show script replayed with
 // agent-browser against the app at the slice's base and at its head, with a
-// screenshot once the page is open and another where the script ends. At base
+// screenshot once the page is open and after each step. At base
 // the script is expected to stop early (the feature isn't there yet); at head
 // it must run to the end.
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -53,7 +53,7 @@ export const agentBrowserEvidence = {
     for (const [ side, results ] of [ [ 'before', atBase ], [ 'after', atHead ] ]) {
       for (const r of results) {
         for (const s of r.shots ?? []) {
-          files.push({ path: s.path, name: s.path.split('/').pop(), kind: 'image', label: `${r.ac} ${side} (${side === 'before' ? 'base' : 'head'}), ${s.moment === 'open' ? 'page open' : r.failed ? `stopped at step ${r.failed.step}` : 'last step'}` })
+          files.push({ path: s.path, name: s.path.split('/').pop(), kind: 'image', label: `${r.ac} ${side} (${side === 'before' ? 'base' : 'head'}), ${s.moment === 'open' ? 'page open' : `${r.failed?.step === s.step ? 'stopped at' : 'after'} step ${s.step}: ${s.says}`}` })
         }
       }
     }

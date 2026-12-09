@@ -49,6 +49,15 @@ export function checkShowScript(script) {
 
 export const stepArgs = (step) => STEPS[Object.keys(step).find((k) => STEPS[k])](step)
 
+// A step in a few words, for a screenshot's label: click "Layers", wait 1.5 s.
+export function describeStep(step) {
+  const kind = Object.keys(step).find((k) => STEPS[k])
+  const target = step[kind]
+  if (kind === 'wait' && typeof target === 'number') return `wait ${target >= 1000 ? `${target / 1000} s` : `${target} ms`}`
+  const what = byRole(target) ? `"${target.name}"` : String(target)
+  return kind === 'fill' ? `fill ${what} with "${String(step.text ?? '')}"` : kind === 'select' ? `select "${String(step.value ?? '')}" in ${what}` : `${kind} ${what}`
+}
+
 const answers = async (url) => {
   try {
     const r = await fetch(url, { signal: AbortSignal.timeout(2000) })
@@ -87,7 +96,7 @@ export const SET_PREVIEW = 'set preview in factory-foreman.config.json, for exam
 
 // Starts the preview server, replays each script, stops the server. With
 // `shots` ({ dir, prefix }), it screenshots each script once the page is open
-// and again where it ends (its last step, or the step that failed).
+// and after every step it runs (the last one taken is where it ended).
 export async function replayShowScripts(ctx, { scripts, preview, cwd, shots = null }) {
   if (!preview) throw new Refusal(`Replaying show scripts needs the app running: ${SET_PREVIEW}.`)
   // Something already answering there (your own dev server, say) may be another branch's app.
@@ -110,20 +119,20 @@ export async function replayShowScripts(ctx, { scripts, preview, cwd, shots = nu
       let failed = opened.code === 0 ? null : { step: 'open', error: String(opened.stderr || opened.stdout).trim().split('\n').at(-1) }
       const taken = []
       // Screenshots are evidence, not checks: one that fails is left out, never fatal.
-      const shot = async (moment) => {
+      const shot = async (moment, step = null) => {
         if (!shots) return
         // Named by the script's file, so two scripts for one AC never collide.
         const file = join(shots.dir, `${shots.prefix}-${basename(path).replace(/\.json$/, '').replace(/[^\w.-]/g, '-')}-${moment}.png`)
         const r = await run([ 'screenshot', file, '--full' ])
-        if (r.code === 0 && existsSync(file)) taken.push({ path: file, moment })
+        if (r.code === 0 && existsSync(file)) taken.push({ path: file, moment, ...(step ? { step: step.n, says: describeStep(step.step) } : {}) })
       }
       if (!failed) await shot('open')
       for (const [ i, step ] of script.steps.entries()) {
         if (failed) break
         const r = await run(stepArgs(step))
         if (r.code !== 0) failed = { step: i + 1, error: String(r.stderr || r.stdout).trim().split('\n').at(-1) }
+        await shot(`step-${String(i + 1).padStart(2, '0')}`, { n: i + 1, step })
       }
-      if (opened.code === 0) await shot('end')
       results.push({ path, ac: script.ac, says: script.says ?? '', ok: !failed, failed, shots: taken })
     }
   } finally {
