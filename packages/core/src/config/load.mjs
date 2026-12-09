@@ -17,12 +17,10 @@ export const DEFAULTS = Object.freeze({
   budgets: { words: { lead: 100, shape: 1800, design: 1900 }, sliceLines: 400 },
   stackDepth: 3,
   sharedFiles: [],
-  publicEntries: [],
   reviewers: {
     shape: [ 'test-verification-engineer' ],
     design: [ 'software-architect', 'ux-designer?visual' ],
     slice: [ 'code-reviewer' ],
-    verify: [ 'test-verification-engineer' ],
   },
   // Each command reads its prompt on stdin. The second opinion comes from the
   // other vendor's model: Claude under Codex, Codex everywhere else.
@@ -33,16 +31,13 @@ export const DEFAULTS = Object.freeze({
   tests: { ac: { files: null, run: null, cwd: '.', timeout: 600_000 }, show: { files: null } },
   // How the gate and evidence exports get node_modules: "link" or "clone".
   exportPackages: 'link',
-  checks: { tiers: { slice: [], verify: 'ci' }, plugins: [] },
+  checks: { tiers: { slice: [] } },
   evidence: { reports: [ 'test-results/**/*.xml' ], providers: null },
   preview: null,
-  specSnapshot: null,
-  labels: { tracked: 'factory-foreman', light: 'factory-foreman:light' },
-  evals: { dir: 'evals', judge: null, maxDrop: 5 },
 })
 
 // Arrays of globs concatenate and dedupe; every other array and scalar is replaced.
-const GLOB_ARRAYS = new Set([ 'sharedFiles', 'publicEntries', 'evidence.reports' ])
+const GLOB_ARRAYS = new Set([ 'sharedFiles', 'evidence.reports' ])
 // Objects that are one setting as a whole: a layer replaces them, never merges in.
 const ATOMIC = new Set([ 'secondOpinion.command' ])
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
