@@ -5,8 +5,8 @@
       { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/doctor.mjs\"", "timeout": 10 } ] }
     ],
     "PreToolUse": [
-      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/approve-guard.mjs\"", "timeout": 90 } ] },
-      { "matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/approve-guard.mjs\"" } ] }
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/approve-guard.mjs\" --harness claude", "timeout": 90 } ] },
+      { "matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/approve-guard.mjs\" --harness claude" } ] }
     ],
     "PreCompact": [ { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/capture-hook.mjs\"" } ] } ],
     "SessionEnd": [ { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/capture-hook.mjs\"" } ] } ],

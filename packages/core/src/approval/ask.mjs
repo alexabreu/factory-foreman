@@ -19,14 +19,12 @@
 // separate agent identity.
 import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Refusal } from '../errors.mjs'
 import { agentShell, noPersonInLoop } from '../state/local.mjs'
+import { NONCE, asksDir } from './tickets.mjs'
 
 const TTL = 10 * 60_000
-const asksDir = (env) => env.FACTORY_FOREMAN_ASKS_DIR || join(homedir(), '.factory-foreman', 'asks')
-const NONCE = /^[a-f0-9]{32}$/
 const TICKET = /^[a-f0-9]{32}\.json(\.used-[\w-]+)?$/
 // A headless or SDK run has no person to answer the prompt, whatever answers it.
 const NOBODY = 'This session has no person in it to ask, so it can\'t approve or merge; the person does it in their own chat or terminal.'

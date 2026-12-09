@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { decide } from '../apm/guard/approve-guard.mjs'
 import { nodeOk, problems } from '../apm/guard/doctor.mjs'
 
 const root = new URL('../', import.meta.url)
@@ -27,29 +26,12 @@ test('the plugin\'s hooks run its own guard, capture and setup check, by the plu
   const command = (event, i = 0) => hooks[event][i].hooks[0].command
   assert.match(command('SessionStart'), /^node "\$\{CLAUDE_PLUGIN_ROOT\}\/apm\/guard\/doctor\.mjs"$/)
   assert.equal(hooks.PreToolUse[0].matcher, 'Bash')
-  for (const i of [ 0, 1 ]) assert.match(command('PreToolUse', i), /^node "\$\{CLAUDE_PLUGIN_ROOT\}\/apm\/guard\/approve-guard\.mjs"$/)
+  for (const i of [ 0, 1 ]) assert.match(command('PreToolUse', i), /^node "\$\{CLAUDE_PLUGIN_ROOT\}\/apm\/guard\/approve-guard\.mjs" --harness claude$/)
   for (const event of [ 'PreCompact', 'SessionEnd', 'Stop' ]) assert.match(command(event), /^node "\$\{CLAUDE_PLUGIN_ROOT\}\/apm\/guard\/capture-hook\.mjs"$/)
 })
 
 test('the plugin\'s bin runs its own CLI', () => {
   assert.equal(execFileSync(fileURLToPath(new URL('bin/factory-foreman', root)), [ '--version' ], { encoding: 'utf8' }).trim(), version)
-})
-
-test('the approve hook runs the plugin\'s own CLI before anything on PATH', () => {
-  const plugin = mkdtempSync(join(tmpdir(), 'ff-plugin-'))
-  const other = mkdtempSync(join(tmpdir(), 'ff-path-'))
-  mkdirSync(join(plugin, 'bin'))
-  const cli = '#!/bin/sh\nprintf \'{"summary":"Approve Design v2 on #1","nonce":"%s"}\' "$(printf a%.0s $(seq 32))"\n'
-  writeFileSync(join(plugin, 'bin', 'factory-foreman'), cli, { mode: 0o755 })
-  writeFileSync(join(other, 'factory-foreman'), cli, { mode: 0o755 })
-  const saved = { PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: process.env.CLAUDE_PLUGIN_ROOT, CLAUDE_PROJECT_DIR: process.env.CLAUDE_PROJECT_DIR, FACTORY_FOREMAN_ASKS_DIR: process.env.FACTORY_FOREMAN_ASKS_DIR }
-  Object.assign(process.env, { PATH: `${other}:${process.env.PATH}`, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: other, FACTORY_FOREMAN_ASKS_DIR: mkdtempSync(join(tmpdir(), 'ff-asks-')) })
-  try {
-    const out = decide({ session_id: 's', transcript_path: '/t.jsonl', cwd: other, permission_mode: 'default', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'factory-foreman approve design v2' } })
-    assert.match(JSON.parse(out.stdout).hookSpecificOutput.updatedInput.command, new RegExp(`^FACTORY_FOREMAN_ASK=a{32} ${join(plugin, 'bin', 'factory-foreman')} approve design v2$`))
-  } finally {
-    for (const [ k, v ] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
-  }
 })
 
 test('the setup check speaks only in a factory-foreman repo, and names what\'s missing', () => {

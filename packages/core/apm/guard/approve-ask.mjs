@@ -10,26 +10,21 @@
 // The agent's text never reaches a shell here: the hook runs the CLI it finds
 // itself, with the command's arguments as plain words, before anyone is asked.
 //
-// Claude Code only. Codex runs a command whose hook says "ask" instead of
-// asking, so anything not plainly Claude Code is refused as before. So are
-// modes where Claude Code wouldn't ask.
+// Claude Code only: its hooks file runs the guard with --harness claude. Codex
+// runs a command whose hook says "ask" instead of asking, so anything else is
+// refused as before. So are modes where Claude Code wouldn't ask.
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
+import { NONCE, asksDir, quote } from '../../src/approval/tickets.mjs'
+export { quote }
 
 // Modes where Claude Code asks the person. In auto mode the hook's "ask" goes to the person,
 // not the classifier (Claude Code's hooks docs; checked live 9 Dec: the prompt waited for a tap).
 const ASKS = [ 'default', 'acceptEdits', 'plan', 'auto' ]
-// Where the CLI keeps tickets; the CLI owns this path (src/approval/ask.mjs).
-const asksDir = () => process.env.FACTORY_FOREMAN_ASKS_DIR || join(homedir(), '.factory-foreman', 'asks')
-const NONCE = /^[a-f0-9]{32}$/
-// The command that runs after Allow is the CLI the hook described with, by path, so both are the same program.
-const quote = (w) => (/^[\w./=:@%+,-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`)
-
-// Claude Code sets CLAUDE_PROJECT_DIR for its command hooks; Codex's payload carries turn_id and model.
-export const fromClaudeCode = (p) => process.env.CLAUDE_PROJECT_DIR !== undefined && typeof p?.tool_use_id === 'string' && typeof p?.transcript_path === 'string' &&
-  typeof p?.permission_mode === 'string' && p.turn_id === undefined && p.model === undefined && ![ 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX' ].some((k) => process.env[k] !== undefined)
+// A Claude Code PreToolUse payload, from the hooks file that says it's Claude Code (--harness claude).
+const claudePayload = (p) => typeof p?.tool_use_id === 'string' && typeof p?.transcript_path === 'string' && typeof p?.permission_mode === 'string'
 
 // The CLI's arguments when the words are one plain factory-foreman command, else null.
 // Accepted: factory-foreman …, npx factory-foreman …, pnpm exec factory-foreman …, <…>/node_modules/.bin/factory-foreman ….
@@ -49,15 +44,13 @@ const plain = (command, lex) => {
 const PLAIN = 'To be asked about it in the chat, run it as one plain command: `factory-foreman approve …` (or slice merge, or slice tests --replace), with nothing before it and no chains, pipes, redirects, variables or comments.'
 const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so approvals, merges and test replacements are refused here. Switch to default mode, or run it in your own terminal.`
 
-// The CLI the hook runs: the plugin's own (shipped beside this hook), else, for
-// an APM install, the person's choice (FACTORY_FOREMAN_CLI) or the one on
-// Claude Code's own PATH. Never one in the repo, which the agent could have
-// replaced, since the hook runs outside the agent's sandbox.
-function findCli() {
-  const runnable = (f) => { try { accessSync(f, constants.X_OK); return true } catch { return false } }
-  const plugin = process.env.CLAUDE_PLUGIN_ROOT ? join(process.env.CLAUDE_PLUGIN_ROOT, 'bin', 'factory-foreman') : null
-  const candidates = [ plugin, process.env.FACTORY_FOREMAN_CLI, ...(process.env.PATH ?? '').split(delimiter).filter((d) => d.startsWith('/')).map((d) => join(d, 'factory-foreman')) ]
-  return candidates.find((f) => f && runnable(f)) ?? null
+// The CLI the hook runs: the plugin's own, shipped beside this hook. Never one
+// in the repo or on PATH, which the agent could have replaced, since the hook
+// runs outside the agent's sandbox. The command that runs after Allow is that
+// same program, by path.
+export function findCli() {
+  const cli = process.env.CLAUDE_PLUGIN_ROOT ? join(process.env.CLAUDE_PLUGIN_ROOT, 'bin', 'factory-foreman') : null
+  try { accessSync(cli, constants.X_OK); return cli } catch { return null }
 }
 // Claude Code's environment, without what makes Node load other code.
 const cleanEnv = (extra) => Object.fromEntries([ ...Object.entries(process.env).filter(([ k ]) => !/^(NODE_OPTIONS|NODE_PATH|NODE_REPL_EXTERNAL_MODULE|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_.*)$/.test(k)), ...Object.entries(extra) ])
@@ -74,7 +67,7 @@ function askAgain(payload, nonce) {
 function chatAsk(payload, args) {
   if (!/^[\w-]{1,128}$/.test(payload.tool_use_id)) return { refuse: 'The tool call id looks wrong, so the approval can\'t be tied to it.' }
   const cli = findCli()
-  if (!cli) return { refuse: 'The approve hook can\'t find factory-foreman (the plugin\'s own, FACTORY_FOREMAN_CLI or Claude Code\'s PATH), so it can\'t ask you about this.' }
+  if (!cli) return { refuse: 'The approve hook can\'t find the plugin\'s own factory-foreman, so it can\'t ask you about this. Reinstall the factory-foreman plugin.' }
   // The CLI describes what would happen and writes the ticket. It reads GitHub, so allow time.
   const run = spawnSync(cli, [ ...args, '--ask-ticket', payload.tool_use_id ], { cwd: payload.cwd, env: cleanEnv({ FACTORY_FOREMAN_ASK_SESSION: String(payload.session_id ?? '') }), encoding: 'utf8', timeout: 60_000, shell: false })
   if (run.status !== 0) return { refuse: String(run.stderr || run.stdout || run.error?.message || `it exited with code ${run.status}`).trim().replace(/^Refused: /, '').split('\n').slice(0, 12).join('\n') }
@@ -85,8 +78,8 @@ function chatAsk(payload, args) {
 }
 
 // The chat's answer for a command, or null to leave it to the guard's own rules.
-export function chatDecision(payload, command, reason, { lex }) {
-  if (!fromClaudeCode(payload)) return null
+export function chatDecision(payload, command, reason, { lex, harness }) {
+  if (harness !== 'claude' || !claudePayload(payload)) return null
   const ticket = /^FACTORY_FOREMAN_ASK=([a-f0-9]{32}) (.*)$/s.exec(command ?? '')
   if (ticket && !/FACTORY_FOREMAN_ASK/.test(ticket[2]) && existsSync(join(asksDir(), `${ticket[1]}.json`))) {
     if (!ASKS.includes(payload.permission_mode)) return { refuse: modeRefusal(payload.permission_mode) }
