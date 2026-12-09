@@ -9,9 +9,10 @@ import { join } from 'node:path'
 import { exportAt } from '../slices/gate.mjs'
 import { replayShowScripts } from '../slices/show.mjs'
 
-// The App takes at most 100 files in one media write, shared with other
-// providers' evidence. Past SHOTS screenshots, each script keeps only its page
-// open and where it ended (its last shot: the last step, or the one that failed).
+// The App takes at most 100 files in one media write, and other providers'
+// evidence goes in the same write; SHOTS leaves them room but doesn't reserve it.
+// Past SHOTS screenshots, each script keeps only its page open and where it
+// ended (its last shot: the last step, or the one that failed).
 export const SHOTS = 60
 export function withinBudget(results, budget = SHOTS) {
   const all = results.reduce((sum, r) => sum + (r.shots ?? []).length, 0)

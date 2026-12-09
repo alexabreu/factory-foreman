@@ -72,14 +72,15 @@ test('replay screenshots the page once open and after every step, up to the one 
 })
 
 test('past the screenshot budget, each script keeps its page open and where it ended', () => {
-  const run = (n, failedAt = null) => ({ failed: failedAt ? { step: failedAt } : null, shots: [ { moment: 'open' }, ...Array.from({ length: n }, (_, i) => ({ moment: `step-${i + 1}`, step: i + 1 })) ] })
+  // A replay shoots each step it runs, the failing one included, then stops.
+  const run = (n, failedAt = null) => ({ failed: failedAt ? { step: failedAt } : null, shots: [ { moment: 'open' }, ...Array.from({ length: failedAt ?? n }, (_, i) => ({ moment: `step-${i + 1}`, step: i + 1 })) ] })
   const small = [ run(3), run(2, 2) ]
   assert.deepEqual(withinBudget(small, 10).keep(small[0]).length, 4)
   assert.equal(withinBudget(small, 10).dropped, 0)
   const big = [ run(20), run(5, 3), { failed: { step: 'open' }, shots: [] } ]
   const { keep, dropped } = withinBudget(big, 10)
   assert.deepEqual(keep(big[0]).map((s) => s.moment), [ 'open', 'step-20' ])
-  assert.deepEqual(keep(big[1]).map((s) => s.moment), [ 'open', 'step-5' ])
+  assert.deepEqual(keep(big[1]).map((s) => s.moment), [ 'open', 'step-3' ])
   assert.deepEqual(keep(big[2]), [])
-  assert.equal(dropped, 27 - 4)
+  assert.equal(dropped, 25 - 4)
 })
