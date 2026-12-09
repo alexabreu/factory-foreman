@@ -146,12 +146,21 @@ async function open(ctx, { positionals }) {
   const prev = s > 1 ? slices[s - 1] : null
   const baseBranch = prev?.state === 'open' ? prev.branch : issueBranch(n)
   let baseSha = await remoteSha(ctx, baseBranch)
-  if (!baseSha) {
+  const unpushed = !baseSha
+  if (unpushed) {
     if (baseBranch !== issueBranch(n) || !(await gitTest(ctx, [ 'rev-parse', '--verify', '--quiet', `refs/heads/${baseBranch}` ]))) throw new Refusal(`${baseBranch} isn't on origin. Push it first.`)
+    baseSha = await git(ctx, [ 'rev-parse', `refs/heads/${baseBranch}` ], `Reading ${baseBranch}`)
+  } else {
+    await git(ctx, [ 'fetch', '--quiet', 'origin', `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}` ], `Fetching ${baseBranch}`)
+  }
+  // The slice is held to the config at its base: check it before anything is
+  // pushed or opened, so a missing setting doesn't strand a branch or a PR.
+  requireTestConfig(await configAt(ctx, baseSha), plan)
+  if (unpushed) {
     await git(ctx, [ 'push', '--quiet', 'origin', `refs/heads/${baseBranch}:refs/heads/${baseBranch}` ], `Pushing ${baseBranch}`)
     baseSha = await remoteSha(ctx, baseBranch)
+    await git(ctx, [ 'fetch', '--quiet', 'origin', `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}` ], `Fetching ${baseBranch}`)
   }
-  await git(ctx, [ 'fetch', '--quiet', 'origin', `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}` ], `Fetching ${baseBranch}`)
 
   // GitHub won't open a pull request with no commits, so the slice starts with an
   // empty one; its tree is the base's. A run that stopped partway is picked up:
