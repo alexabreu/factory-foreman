@@ -21,6 +21,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { dirname, join, normalize, posix, relative } from 'node:path'
 import { Refusal } from '../errors.mjs'
+import { acsIn } from './plan.mjs'
 import { matchesAny } from '../util/glob.mjs'
 import { git, gitTest } from '../util/git.mjs'
 
@@ -294,6 +295,12 @@ async function installedPackages(ctx, from, to, mode) {
   for (const cache of [ '.vite', '.cache' ]) rmSync(join(to, cache), { recursive: true, force: true })
 }
 
+// The lines a commit range adds to a file.
+async function addedLines(ctx, { from, to, path, top }) {
+  const r = await ctx.exec([ 'git', 'diff', '--no-color', '-U0', from, to, '--', path ], { cwd: top, timeout: 60_000 })
+  return r.stdout.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => l.slice(1)).join('\n')
+}
+
 // The repo's tree at a commit, with the frozen tests and installed packages.
 export async function exportAt(ctx, { sha, into, top, tests = [], testsCommit = null, cwd = '.', packages = 'link' }) {
   mkdirSync(into, { recursive: true })
@@ -351,6 +358,11 @@ const caseFile = (c, tests) => tests.find((t) => c.file && samePath(c.file, t)) 
 export async function acGate(ctx, { base, head, tests, testsCommit, owned, testIds, acs, config, baseOnly = false, providers = [], evidenceDir = null, slice = null }) {
   const top = await git(ctx, [ 'rev-parse', '--show-toplevel' ], 'Finding the repo root')
   const out = { base: [], head: [], problems: [], evidence: [] }
+  // file\0case name → outcome, for the tests a file held before the tests commit.
+  const earlier = new Map()
+  // Files the base already has: their paths don't name the slice's ACs.
+  const shared = new Set()
+  const named = (c) => c.file && shared.has(c.file) ? (samePath(c.name, c.file) ? '' : c.name) : `${c.name} ${c.file ?? ''}`
   const recording = providers.filter((p) => p.headRun)
   const ids = await newTestIds(ctx, { base, testIds, top })
   const work = mkdtempSync(join(tmpdir(), 'ffg-'))
@@ -370,11 +382,18 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
         if (run.code !== 0) out.problems.push(`At head the test runner exited with code ${run.code}: ${run.output.trim().split('\n').slice(-3).join(' / ')}`)
         for (const c of run.cases) {
           out.head.push({ name: c.name, file: caseFile(c, tests), outcome: c.outcome })
-          if (c.outcome !== 'passed') out.problems.push(`At head, "${c.name}" ${c.outcome === 'skipped' ? 'is skipped' : `fails: ${failureMessage(c.text).split('\n')[0].slice(0, 200)}`}.`)
+          // An earlier test the file skipped before the tests commit may stay skipped.
+          const earlierSkipped = c.outcome === 'skipped' && earlier.get(`${caseFile(c, tests)}\0${c.name}`) === 'skipped'
+          if (c.outcome !== 'passed' && !earlierSkipped) out.problems.push(`At head, "${c.name}" ${c.outcome === 'skipped' ? 'is skipped' : `fails: ${failureMessage(c.text).split('\n')[0].slice(0, 200)}`}.`)
         }
-        const passing = out.head.filter((c) => c.outcome === 'passed')
+        // Every earlier test still runs; only the tests the slice adds cover its ACs.
+        for (const key of earlier.keys()) {
+          const [ file, name ] = key.split('\0')
+          if (!out.head.some((c) => c.file === file && c.name === name)) out.problems.push(`At head, ${file} no longer runs its earlier test "${name}".`)
+        }
+        const passing = out.head.filter((c) => c.outcome === 'passed' && !earlier.has(`${c.file}\0${c.name}`))
         for (const t of tests) if (!passing.some((c) => c.file === t)) out.problems.push(`At head, ${t} has no passing test: every frozen file must run and pass.`)
-        for (const ac of acs) if (!passing.some((c) => new RegExp(`\\b${ac}\\b`).test(`${c.name} ${c.file ?? ''}`))) out.problems.push(`At head, no passing test covers ${ac}.`)
+        for (const ac of acs) if (!passing.some((c) => new RegExp(`\\b${ac}\\b`).test(named(c)))) out.problems.push(`At head, no passing test covers ${ac}.`)
         continue
       }
       // Test ids a locator passes through on the way to a new one must exist at base.
@@ -383,17 +402,46 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
         for (const id of list) if (!seen.has(id)) seen.set(id, (await newTestIds(ctx, { base, testIds: [ id ], top })).length === 0)
         return list.filter((id) => seen.get(id))
       }
+      const covered = new Set()
       // At base each file runs alone, so one file that can't load (some runners
       // then report nothing at all) doesn't hide the others.
       for (const t of tests) {
         const run = await runTests(ctx, { dir, config, tests: [ t ] })
-        const cases = run.cases.length ? run.cases : [ { name: t, file: t, outcome: 'failed', type: '', text: run.output.trim() || `the runner exited with code ${run.code} and wrote no report` } ]
+        // A file the base already has holds the repo's earlier tests too: they
+        // ran from the file as it was, and only the cases it adds (or a failure
+        // of the whole file) must fail here. The earlier ones still have to pass
+        // at head, unless they were skipped already.
+        const before = await ctx.exec([ 'git', 'cat-file', 'blob', `${base}:${t}` ], { cwd: top, timeout: 60_000 })
+        let earlierHere = new Map()
+        if (before.code === 0) {
+          const frozen = readFileSync(join(dir, t))
+          writeFileSync(join(dir, t), before.stdout)
+          const was = await runTests(ctx, { dir, config, tests: [ t ] })
+          writeFileSync(join(dir, t), frozen)
+          if (!was.cases.length) { out.problems.push(`At base, ${t} as it was before the tests commit wrote no report, so its earlier tests can't be told from the new ones; the runner exited with code ${was.code}: ${was.output.trim().split('\n').slice(-3).join(' / ')}`); continue }
+          earlierHere = new Map(was.cases.map((c) => [ c.name, c.outcome ]))
+          for (const [ name, outcome ] of earlierHere) earlier.set(`${t}\0${name}`, outcome)
+          // A new test can't borrow an earlier one's name.
+          shared.add(t)
+          const count = (list, name) => list.filter((c) => c.name === name).length
+          // (When the file fails as a whole, its tests' names aren't known.)
+          const failsWhole = run.cases.some((c) => samePath(c.name, t))
+          for (const [ name, outcome ] of failsWhole ? [] : earlierHere) {
+            const now = run.cases.filter((c) => c.name === name)
+            if (run.cases.length && !now.length) out.problems.push(`At base, ${t} no longer runs its earlier test "${name}"; the tests commit only adds tests.`)
+            else if (count(run.cases, name) > count(was.cases, name)) out.problems.push(`At base, ${t} has a test named like an earlier one ("${name}"); give the new test a name of its own.`)
+            else if (now.some((c) => c.outcome !== outcome)) out.problems.push(`At base, ${t}'s earlier test "${name}" ${outcome === 'passed' ? 'passed' : `was ${outcome}`} before the tests commit and is ${now.find((c) => c.outcome !== outcome).outcome} after it; the tests commit only adds tests.`)
+          }
+          for (const c of was.cases) if (c.outcome === 'failed') out.problems.push(`At base, ${t}'s earlier test "${c.name}" already fails; it has to pass at head, so fix it first.`)
+        }
+        const cases = run.cases.length ? run.cases.filter((c) => !earlierHere.has(c.name)) : [ { name: t, file: t, outcome: 'failed', type: '', text: run.output.trim() || `the runner exited with code ${run.code} and wrote no report` } ]
+        if (!cases.length) out.problems.push(`At base, ${t} runs no test that the tests commit adds.`)
         for (const c of cases) {
           if (c.outcome === 'passed') {
-            out.base.push({ name: c.name, kind: 'passed', ok: false })
+            out.base.push({ name: c.name, file: t, kind: 'passed', ok: false })
             out.problems.push(`At base, "${c.name}" already passes, so it doesn't test what the slice builds.`)
           } else if (c.outcome === 'skipped') {
-            out.base.push({ name: c.name, kind: 'skipped', ok: false })
+            out.base.push({ name: c.name, file: t, kind: 'skipped', ok: false })
             out.problems.push(`At base, "${c.name}" is skipped; an AC test runs.`)
           } else {
             const why = classify(c.text, { owned, testIds: ids, known: await knownAt(waitedIds(failureMessage(c.text)).filter((id) => !ids.includes(id))) }, c.type)
@@ -402,8 +450,17 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
           }
         }
         const failures = out.base.filter((b) => b.file === t)
-        if (failures.length && failures.every((b) => b.kind === 'import' && b.ok) && !asserts(readFileSync(join(dir, t), 'utf8'))) out.problems.push(`At base, ${t} fails only on importing what the slice adds, and nothing in the file itself checks a value (a call to assert, expect, should, or a function imported from an assertion module; checks inside a helper it imports aren't seen), so passing at head would only show the file loads. Add an assertion on what the slice builds.`)
+        // In a file with earlier tests their checks would hide a new test that
+        // checks nothing, so there only the lines the tests commit adds count.
+        // (Assertion imports count from the whole file.)
+        const whole = readFileSync(join(dir, t), 'utf8')
+        const source = before.code === 0 ? [ ...whole.matchAll(/\bimport\s+[\w$\s{},*]+?\s+from\s*['"][^'"\n]+['"]/g) ].map((m) => m[0]).concat(await addedLines(ctx, { from: base, to: testsCommit, path: t, top })).join('\n') : whole
+        // A file that fails as a whole hides its tests' names: the titles the
+        // tests commit writes stand in for them.
+        if (failures.some((b) => samePath(b.name, t))) for (const ac of acsIn(source, before.code === 0 ? '' : t)) covered.add(ac)
+        if (failures.length && failures.every((b) => b.kind === 'import' && b.ok) && !asserts(source)) out.problems.push(`At base, ${t} fails only on importing what the slice adds, and nothing the tests commit writes in the file checks a value (a call to assert, expect, should, or a function imported from an assertion module; checks inside a helper it imports aren't seen), so passing at head would only show the file loads. Add an assertion on what the slice builds.`)
       }
+      for (const ac of acs) if (!covered.has(ac) && !out.base.some((b) => new RegExp(`\\b${ac}\\b`).test(named(b)))) out.problems.push(`At base, no test the tests commit adds names ${ac}.`)
     }
   } finally {
     rmSync(work, { recursive: true, force: true })

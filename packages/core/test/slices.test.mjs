@@ -75,11 +75,11 @@ const cases = []
 for (const file of process.argv.slice(2)) {
   let tests
   try { tests = (await import(pathToFileURL(resolve(file)).href)).default } catch (e) { cases.push({ name: file, error: e.message }); continue }
-  for (const t of tests) { try { await t.run(); cases.push({ name: t.name, file }) } catch (e) { cases.push({ name: t.name, file, error: e.name + ': ' + e.message }) } }
+  for (const t of tests) { if (t.skip) { cases.push({ name: t.name, file, skip: true }); continue } try { await t.run(); cases.push({ name: t.name, file }) } catch (e) { cases.push({ name: t.name, file, error: e.name + ': ' + e.message }) } }
 }
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
 mkdirSync('test-results', { recursive: true })
-writeFileSync('test-results/ac.xml', '<testsuite>' + cases.map((c) => '<testcase name="' + esc(c.name) + '"' + (c.file ? ' file="' + esc(c.file) + '"' : '') + '>' + (c.error ? '<failure message="' + esc(c.error) + '"/>' : '') + '</testcase>').join('') + '</testsuite>')
+writeFileSync('test-results/ac.xml', '<testsuite>' + cases.map((c) => '<testcase name="' + esc(c.name) + '"' + (c.file ? ' file="' + esc(c.file) + '"' : '') + '>' + (c.error ? '<failure message="' + esc(c.error) + '"/>' : c.skip ? '<skipped/>' : '') + '</testcase>').join('') + '</testsuite>')
 process.exitCode = cases.some((c) => c.error) ? 1 : 0
 `
 
@@ -282,6 +282,47 @@ test('slice iterate: the AC gate passes a test failing on a missing file the sli
   assert.equal(world.tags.get('factory-foreman/7/slice-1/iter-2'), ana.g('rev-parse', 'HEAD'))
 })
 
+test('slice tests freezes AC tests added to a file of earlier tests: only the tests it adds must fail at base', async () => {
+  const f = await feature()
+  const { ana } = f
+  // The base already has the file, with a passing test, a skipped one and an
+  // earlier feature's AC-1.
+  const earlier = "import assert, { equal } from 'node:assert/strict'\nconst test = (name, run, skip) => ({ name, run, skip })\nexport default [\n  test('an earlier test that passes', () => assert.equal(1, 1)),\n  test('an earlier skipped test', () => {}, true),\n  test('AC-1: an earlier feature', () => assert.equal(1, 1)),\n"
+  put(ana, 'e2e/counter.ac.mjs', `${earlier} ]\n`)
+  commit(ana, 'earlier tests', 'e2e/counter.ac.mjs')
+  ana.g('push', '-q', 'origin', 'factory-foreman/7')
+  ok(await ana.run('slice', 'open', '1'))
+  ana.g('switch', '-q', 'factory-foreman/7-slice-1')
+  put(ana, 'e2e/counter.ac.mjs', `${earlier} ]\n// tests\n`)
+  commit(ana, 'AC tests', 'e2e/counter.ac.mjs')
+  const save = async (text) => {
+    put(ana, 'e2e/counter.ac.mjs', text)
+    ana.g('add', 'e2e/counter.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
+    return (await ana.run('slice', 'tests', '1', '--save')).err
+  }
+  assert.match(await save(`${earlier} ]\n// AC-1 to come\n`), /e2e\/counter\.ac\.mjs runs no test that the tests commit adds/)
+  // An earlier feature's AC-1 test doesn't cover this slice's AC-1, and a new test can't take an earlier one's name.
+  assert.match(await save(`${earlier} test('adding one', async () => { const { add } = await import('../src/counter.mjs'); assert.equal(add(1), 2) }) ]\n`), /At base, no test the tests commit adds names AC-1/)
+  assert.match(await save(`${earlier} test('AC-1: an earlier feature', async () => { const { add } = await import('../src/counter.mjs'); assert.equal(add(1), 2) }) ]\n`), /has a test named like an earlier one \("AC-1: an earlier feature"\)/)
+  // The tests commit only adds: an earlier test removed, or one that now fails, is refused.
+  assert.match(await save(`${earlier.replace("  test('an earlier test that passes', () => assert.equal(1, 1)),\n", '')} test('AC-1: adding one', async () => { const { add } = await import('../src/counter.mjs'); assert.equal(add(1), 2) }) ]\n`), /no longer runs its earlier test "an earlier test that passes"/)
+  assert.match(await save(`${earlier.replace('assert.equal(1, 1)),\n  test(\'an earlier skipped', 'assert.equal(1, 2)),\n  test(\'an earlier skipped')} test('AC-1: adding one', async () => { const { add } = await import('../src/counter.mjs'); assert.equal(add(1), 2) }) ]\n`), /earlier test "an earlier test that passes" passed before the tests commit and is failed after it/)
+  // A new test that passes already is still refused.
+  assert.match(await save(`${earlier} test('AC-1: always fine', () => {}) ]\n`), /At base, "AC-1: always fine" already passes/)
+  // So is one that fails only on a top-level import and checks nothing: the earlier tests' checks don't count.
+  assert.match(await save(`import { add } from '../src/counter.mjs'\n${earlier} test('AC-1: loads', () => { add(1) }) ]\n`), /e2e\/counter\.ac\.mjs fails only on importing what the slice adds, and nothing the tests commit writes in the file checks a value/)
+  // It fails as a whole on the import; its check uses an assertion an earlier line imports.
+  put(ana, 'e2e/counter.ac.mjs', `import { add } from '../src/counter.mjs'\n${earlier} test('AC-1: adding one increases the count by one', () => equal(add(1), 2)) ]\n`)
+  ana.g('add', 'e2e/counter.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
+  const frozen = JSON.parse(ok(await ana.run('slice', 'tests', '1', '--save', '--json')).out)
+  assert.deepEqual(Object.keys(frozen.files), [ 'e2e/counter.ac.mjs' ])
+  // At head the earlier skipped test may stay skipped; only the new test covers AC-1.
+  put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
+  commit(ana, 'counter', 'src/counter.mjs')
+  await reviewed(ana, 1)
+  ok(await ana.run('slice', 'iterate', '1'))
+})
+
 test('slice iterate refuses a hollow test, a file outside the slice, a changed frozen test and failing checks', async () => {
   const f = await feature()
   const { ana } = f
@@ -300,7 +341,7 @@ test('slice iterate refuses a hollow test, a file outside the slice, a changed f
   // One that fails at base only on the import and checks nothing would pass at head as soon as the file loads.
   put(ana, 'e2e/AC-1.ac.mjs', "import { add } from '../src/counter.mjs'\n// assert.equal(add(1), 2)\nexport default [ { name: 'AC-1: loads', run: () => { add(1) } } ]\n")
   ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
-  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /e2e\/AC-1\.ac\.mjs fails only on importing what the slice adds, and nothing in the file itself checks a value/)
+  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /e2e\/AC-1\.ac\.mjs fails only on importing what the slice adds, and nothing the tests commit writes in the file checks a value/)
   put(ana, 'e2e/AC-1.ac.mjs', TEST_1)
   ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
   ok(await ana.run('slice', 'tests', '1', '--save'))
