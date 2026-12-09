@@ -31,6 +31,8 @@ export const DEFAULTS = Object.freeze({
   capture: { claude: [ 'claude', '-p', '--model', 'haiku' ], codex: [ 'codex', 'exec', '-' ], minChars: 4000 },
   // No defaults for the AC tests: the files and runner are the repo's own choice.
   tests: { ac: { files: null, run: null, cwd: '.', timeout: 600_000 }, show: { files: null } },
+  // How the gate and evidence exports get node_modules: "link" or "clone".
+  exportPackages: 'link',
   checks: { tiers: { slice: [], verify: 'ci' }, plugins: [] },
   evidence: { reports: [ 'test-results/**/*.xml' ], providers: null },
   preview: null,

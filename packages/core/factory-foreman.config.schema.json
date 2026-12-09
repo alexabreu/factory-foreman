@@ -32,6 +32,7 @@
       }
     },
     "stackDepth": { "type": "integer", "minimum": 1 },
+    "exportPackages": { "enum": ["link", "clone"], "description": "How the AC gate and evidence exports get node_modules: link (default) or clone, for a dev server that serves only files under its root." },
     "sharedFiles": { "$ref": "#/$defs/globs" },
     "publicEntries": { "$ref": "#/$defs/globs" },
     "reviewers": {
