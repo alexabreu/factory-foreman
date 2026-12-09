@@ -12,7 +12,7 @@ import { test } from 'node:test'
 import { main } from '../src/cli.mjs'
 import { PUBLISHER } from '../src/github/publish.mjs'
 import { DEFAULTS } from '../src/config/load.mjs'
-import { asserts, classify, parseJUnit } from '../src/slices/gate.mjs'
+import { acGate, asserts, classify, parseJUnit } from '../src/slices/gate.mjs'
 import { loadProviders } from '../src/evidence/providers.mjs'
 import { checkSettlements, namedFindings } from '../src/review/briefs.mjs'
 import { acsIn, affectedSlices } from '../src/slices/plan.mjs'
@@ -345,8 +345,11 @@ test('slice tests --replace: a person swaps frozen tests before the build is pus
   const third = ana.g('rev-parse', 'HEAD')
   // The person is asked before any test runs, and what's pushed is what they saw, even if HEAD moves meanwhile.
   const asked = []
-  const slow = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: true, prompt: async (q) => { asked.push(q); ana.g('commit', '-q', '--allow-empty', '-m', 'moved'); return 'y' } }))
+  const gated = []
+  const slow = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: true, acGate: (...a) => { gated.push(a[1].testsCommit); return acGate(...a) }, prompt: async (q) => { asked.push(`${q} [gate runs so far: ${gated.length}]`); ana.g('commit', '-q', '--allow-empty', '-m', 'moved'); return 'y' } }))
   const replaced = JSON.parse(ok(await slow(...replace, '--json')).out)
+  assert.match(asked.join('\n'), /\[gate runs so far: 0\]/)
+  assert.deepEqual(gated, [ third ])
   assert.match(asked.join('\n'), /after your yes they go through the base check/)
   assert.equal(replaced.commit, third)
   assert.deepEqual(replaced.replaced.map((r) => [ r.commit, r.via ]), [ [ first, 'relayed:claude-app' ], [ second, 'terminal' ] ])
