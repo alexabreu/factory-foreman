@@ -19,7 +19,7 @@ test('relay on: a person in their own terminal turns a channel on after y; the f
   assert.deepEqual(relayChannels(no.ctx.env), [])
   const yes = person(home, 'y')
   assert.equal((await relay(yes.ctx, { positionals: [ 'on', 'claude-app' ] })).out, 'Approvals relayed from claude-app are on.')
-  assert.match(yes.asked[0], /tap Approve on a claude-app card, an agent will approve a Shape, a Design or a slice, and merge a slice, under your GitHub login/)
+  assert.match(yes.asked[0], /tap Approve on a claude-app card, an agent will approve a Shape, a Design or a slice, merge a slice, or replace a slice.s frozen tests before its build, under your GitHub login/)
   assert.match(yes.asked[0], /Nothing checks the tap itself/)
   assert.match(yes.asked[0], /factory-foreman relay off claude-app/)
   assert.deepEqual(readdirSync(home), [ 'config.json' ])

@@ -66,8 +66,8 @@ function relayed(ctx, { flags, action, expect, actor }) {
   // A real time: one the calendar has (no 30 February, no 24:00), as it was given.
   if (!TAPPED.test(tapped) || Number.isNaN(Date.parse(tapped)) || new Date(tapped).toISOString().slice(0, 19) !== tapped.slice(0, 19)) throw new Refusal('Pass --tapped-at with when the person tapped, in UTC, for example 2026-12-09T01:02:49Z.')
   if (Date.parse(tapped) > ctx.now().getTime() + 60_000) throw new Refusal(`--tapped-at ${tapped} is in the future.`)
-  const shown = /^(approve|merge):([0-9a-f]{7,64})$/i.exec(typeof flags.expect === 'string' ? flags.expect : '')
-  if (!shown) throw new Refusal('Pass --expect <approve|merge>:<what the person was shown> (the version\'s hash or the head commit, at least 7 characters).')
+  const shown = /^(approve|merge|replace):([0-9a-f]{7,64})$/i.exec(typeof flags.expect === 'string' ? flags.expect : '')
+  if (!shown) throw new Refusal('Pass --expect <approve|merge|replace>:<what the person was shown> (the version\'s hash or the head commit, at least 7 characters).')
   if (shown[1].toLowerCase() !== action) throw new Refusal(`The person was asked to ${shown[1]}, not to ${action}. Ask them about this.`)
   if (!String(expect).toLowerCase().startsWith(shown[2].toLowerCase())) throw new Refusal(`What the person was shown (${shown[2]}) isn't what this would ${action} now (${String(expect).slice(0, 12)}). Show them the current one and ask again.`)
   if (typeof flags.as !== 'string' || flags.as.replace(/^@/, '').toLowerCase() !== String(actor).toLowerCase()) throw new Refusal(`Pass --as with who the person was told would ${action}; it's @${actor} here.`)

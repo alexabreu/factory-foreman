@@ -22,7 +22,12 @@ first and are frozen; the code then has to make them pass.
      before its controls exist. The url is the page the app shows on its own: for a
      Storybook story, its `iframe.html?id=…` page, not the manager.
    Commit those files, and only those, as one commit. Then
-   `factory-foreman slice tests <n> --save` freezes them. Never edit them after.
+   `factory-foreman slice tests <n> --save` freezes them. Never edit them after,
+   with one exception: if a frozen test turns out wrong before any build commit
+   is pushed, amend the tests commit and ask the person to replace them: they
+   confirm `slice tests <n> --save --replace` (in a terminal, or by a card tap
+   relayed with `--relayed … --expect replace:<new tests commit>`). It goes
+   through the same base check. Once the build is pushed they stay.
 3. Build the slice in its own files (the Design lists them) plus the repo's
    shared files. Commit.
 4. `factory-foreman slice review <n>`: run each brief as a subagent, settle

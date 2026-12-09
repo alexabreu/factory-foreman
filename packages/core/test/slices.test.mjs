@@ -299,6 +299,43 @@ test('slice review save takes a bare list of findings when the slice has one rev
   assert.match(checkSettlements({}, [ 'a' ], { bare: true })[0], /, or just the list of findings\.$/)
   // A Shape or Design save takes only the named form, so it doesn't offer the list.
   assert.match(checkSettlements([], [ 'a' ])[0], /needs \{ "reviewers": \{ "<name>": \[ … \] \} \}\.$/)
+test('slice tests --replace: a person swaps frozen tests before the build is pushed, through the same base check', async () => {
+  const f = await feature()
+  const { ana, world } = f
+  await frozenSlice1(f)
+  const first = ana.g('rev-parse', 'HEAD')
+  // A person at a terminal confirms; an agent's shell is refused.
+  const person = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: true, prompt: async () => 'y' }))
+  const replace = [ 'slice', 'tests', '1', '--save', '--replace' ]
+  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /already frozen .*--save --replace replaces them/)
+  assert.match((await person(...replace)).err, /still at the frozen tests/)
+  put(ana, 'e2e/AC-1.ac.mjs', `${TEST_1}// fixed\n`)
+  ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
+  assert.match((await ana.run(...replace)).err, /Replacing frozen AC tests must be confirmed by a person/)
+  // A local build on top: the tests must still be the slice's only commit.
+  put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
+  commit(ana, 'counter', 'src/counter.mjs')
+  assert.match((await person(...replace)).err, /must be the slice's first commit, alone/)
+  ana.g('reset', '-q', '--hard', 'HEAD~1')
+  // A replacement that passes at base is refused like any test.
+  put(ana, 'e2e/AC-1.ac.mjs', "export default [ { name: 'AC-1: always fine', run: () => {} } ]\n")
+  ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
+  assert.match((await person(...replace)).err, /"AC-1: always fine" already passes/)
+  put(ana, 'e2e/AC-1.ac.mjs', `${TEST_1}// fixed\n`)
+  ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
+  const second = ana.g('rev-parse', 'HEAD')
+  const replaced = JSON.parse(ok(await person(...replace, '--json')).out)
+  assert.equal(replaced.commit, second)
+  assert.deepEqual(replaced.replaced, [ { commit: first, via: 'terminal' } ])
+  assert.equal(f.origin('rev-parse', 'factory-foreman/7-slice-1'), second)
+  const pr = [ ...world.issues.values() ].find((i) => i.pr?.head === 'factory-foreman/7-slice-1')
+  assert.ok(pr.comments.some((c) => c.body.includes(`**AC tests replaced** for slice 1 (were ${first.slice(0, 7)})`)))
+  // Once the build is pushed and iterated, the tests stay as they are.
+  put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
+  commit(ana, 'counter', 'src/counter.mjs')
+  await reviewed(ana, 1)
+  ok(await ana.run('slice', 'iterate', '1'))
+  assert.match((await person(...replace)).err, /has 1 iteration\(s\), so its AC tests stay as frozen/)
 })
 
 test('slice tests freezes AC tests added to a file of earlier tests: only the tests it adds must fail at base', async () => {

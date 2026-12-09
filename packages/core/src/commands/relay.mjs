@@ -47,7 +47,7 @@ export async function relay(ctx, { positionals }) {
 
   const what = state === 'on'
     ? [
-        `When you tap Approve on a ${channel} card, an agent will approve a Shape, a Design or a slice, and merge a slice, under your GitHub login.`,
+        `When you tap Approve on a ${channel} card, an agent will approve a Shape, a Design or a slice, merge a slice, or replace a slice's frozen tests before its build, under your GitHub login.`,
         'Nothing checks the tap itself: the record says the agent relayed it, with the card and when you tapped.',
         `Turn it off any time with: factory-foreman relay off ${channel}`,
       ].join('\n')
