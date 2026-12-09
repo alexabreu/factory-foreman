@@ -23,6 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isRecall, judgePrompt, verdicts } from './lib/judge.mjs'
 import { findingsFrom } from './lib/findings.mjs'
 import { grade, summarize } from './lib/grade.mjs'
+import { SLICE_REVIEW_OUTPUT } from '../src/review/briefs.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 // Infrastructure errors (a 403, a run killed at the timeout, an exit with no
@@ -56,9 +57,9 @@ export function prompt(agentText, scenario, readInput) {
   return `${instructions}\n\n# Task\n\n${scenario.task}\n\n${inputs}\n\n${OUTPUT}\n`
 }
 
-// The same output contract the real slice-review brief gives (src/commands/slice.mjs),
-// so evals measure the persona under the conditions it runs in.
-export const OUTPUT = 'Reply with only a JSON array of findings: [{ "id": "<short-id>", "severity": "blocking|major|minor", "text": "…", "where": "<file:line>" }]. Reply [] when there is nothing to fix.'
+// The real slice-review brief's output contract, so evals measure the persona
+// under the conditions it runs in.
+export const OUTPUT = SLICE_REVIEW_OUTPUT
 
 // Built-in tools a Claude call may not use. An eval call answers from its prompt
 // alone: with tools, the model could read the case's criteria.mjs and decoys.json

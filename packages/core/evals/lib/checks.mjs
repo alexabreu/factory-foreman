@@ -1,3 +1,4 @@
+import { SEVERITIES } from '../../src/review/briefs.mjs'
 import { findingsFrom } from './findings.mjs'
 
 // Small, objective checks the criteria compose. Each returns { passed, evidence },
@@ -32,7 +33,8 @@ export function citesAtLeast(text, file, minimum) {
 
 // For precision: the reply raises no finding above `ceiling` (minor by default).
 // A reply with no JSON array fails, since nothing can be counted.
-const RANK = { minor: 1, major: 2, blocking: 3 }
+// Ranked from the CLI's own severities, most serious first: minor 1, major 2, blocking 3.
+const RANK = Object.fromEntries(SEVERITIES.map((s, i) => [ s, SEVERITIES.length - i ]))
 export function noFindingsAbove(text, ceiling = 'minor') {
   const findings = findingsFrom(text)
   if (!findings) return { passed: false, evidence: 'No JSON array of findings in the reply' }

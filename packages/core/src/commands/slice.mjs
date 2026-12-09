@@ -20,7 +20,7 @@ import { evidenceSection, loadProviders } from '../evidence/providers.mjs'
 import { Refusal } from '../errors.mjs'
 import { isApproved, sliceApprovers } from '../issue/records.mjs'
 import { inert, setSection, updateBody } from '../issue/sections.mjs'
-import { SEVERITIES, checkSettlements, namedFindings } from '../review/briefs.mjs'
+import { SLICE_REVIEW_OUTPUT, checkSettlements, namedFindings } from '../review/briefs.mjs'
 import { runChecks } from '../slices/checks.mjs'
 import { acGate } from '../slices/gate.mjs'
 import { acsIn, issueBranch, iterationTag, sliceBranch, slicePlan } from '../slices/plan.mjs'
@@ -337,7 +337,7 @@ async function review(ctx, { positionals, flags }) {
     `You are the ${reviewer} reviewer. Follow your agent instructions (the ${reviewer} agent), and load the repo's standards skill for your role if it has one.`,
     `Review slice ${s} of issue #${n} at ${short(tip)}: the change since its frozen AC tests. The tests aren't yours to change, but say if one doesn't really test its criterion.`,
     '', '<diff>', diff, '</diff>', '',
-    `Reply with only a JSON array of findings: [{ "id": "<short-id>", "severity": "${SEVERITIES.join('|')}", "text": "…", "where": "<file:line>" }]. Reply [] when there is nothing to fix.`,
+    SLICE_REVIEW_OUTPUT,
   ].join('\n') }))
   return { out: [ `Review of slice ${s} at ${short(tip)}.`, ...briefs.flatMap((b) => [ '', `=== ${b.reviewer} (run as a subagent: the ${b.reviewer} agent) ===`, b.brief ]), '', `Settle every finding, then: factory-foreman slice review save ${s} --findings <file>` ].join('\n'), json: { slice: s, head: tip, briefs } }
 }
