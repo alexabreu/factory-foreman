@@ -15,6 +15,9 @@ import { parseDraft } from '../steps/structure.mjs'
 export const SECOND_OPINION = 'second-opinion'
 export const SETTLEMENTS = [ 'accepted', 'changed', 'overruled' ]
 export const SEVERITIES = [ 'blocking', 'major', 'minor' ]
+// The reply format a slice reviewer is given (and the persona evals, so they
+// measure a persona under the conditions it runs in).
+export const SLICE_REVIEW_OUTPUT = `Reply with only a JSON array of findings: [{ "id": "<short-id>", "severity": "${SEVERITIES.join('|')}", "text": "…", "where": "<file:line>" }]. Reply [] when there is nothing to fix.`
 
 // The text that would be posted, so a review covers exactly that.
 export const postedBody = (draft) => `${draft.body.trim()}\n`

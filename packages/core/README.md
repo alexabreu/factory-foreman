@@ -5,7 +5,13 @@ anything specific to a repo comes from its `factory-foreman.config.json` and its
 `standards-*` skills.
 
 **Status: phase 2 (alpha).** Shape and Design checkpoints, reviews, amendments,
-capture and the approve guard work; slices and verify arrive in later phases.
+capture and the approve guard work; slices are in progress and the Verify step
+arrives in a later phase.
+
+Install it in Claude Code (2.1.275 or later) as a plugin, which brings the CLI,
+the hooks, the skill and the reviewer agents:
+
+    /plugin install factory-foreman --marketplace alexabreu/factory-foreman
 
 ## Commands
 
@@ -29,7 +35,6 @@ capture and the approve guard work; slices and verify arrive in later phases.
 | `slice merge <n>` | A person merges the slice once its PR is approved at the head and CI is green |
 | `slice list` | Each slice: state, PR, owner, iterations and pinned versions |
 | `status` | Each step's latest and approved version, open blocking questions, and slices (stale ones flagged) |
-| `relay <on\|off> <channel>` | A person, in their own terminal, turns approving from a card in that channel on or off (see Approving from elsewhere) |
 
 Every issue command takes `--issue <n>`, or reads it from a `factory-foreman/<n>`
 branch, and `--json` for machine-readable output. A refusal exits with code 2
@@ -128,16 +133,19 @@ agent to approve; it runs `factory-foreman approve …` (or `approve slice`,
 everything and say what would happen, then has Claude Code ask the person in
 its own permission prompt: the version and its slices, or the PR's head
 commit, iteration and CI. Their Allow is the approval: it's posted under their
-GitHub login, marked `"via": "claude-code-ask"`. Approving a slice merges it
+GitHub login, marked `"via": "claude-code-ask"`, with digests of the chat session
+and of the tool call you allowed. `factory-foreman verify <record.json> --transcript
+<session.jsonl>` (the chat's own transcript, not a subagent's) matches a record to
+that call in your chat history. A match shows the record is consistent with the
+chat, not who tapped Allow: the transcript is a file on your machine. Approving a slice merges it
 once CI is green.
 
 The command must be plain: `factory-foreman approve …` (or `npx` /
 `pnpm exec factory-foreman …`), with nothing before it and no chains, pipes,
 redirects or variables. The hook never runs the agent's text: it runs the
-factory-foreman it finds itself (`FACTORY_FOREMAN_CLI` if set in Claude Code's
-environment, else Claude Code's PATH; never a copy inside the repo) with the
-command's arguments, and the command that runs after Allow is that same
-program, by path.
+factory-foreman plugin's own CLI (never a copy inside the repo or on PATH)
+with the command's arguments, and the command that runs after Allow is that
+same program, by path. Without the plugin installed, it refuses.
 
 Behind the prompt is a one-shot ticket in `~/.factory-foreman/asks`, for
 exactly that command and what it would act on (including who approves and,
@@ -145,10 +153,14 @@ for a merge, into which branch), good for ten minutes. The command uses it up,
 and refuses if any of that changed since the person was asked. A settings
 allow rule doesn't silence the prompt (tested with `claude -p`, which then
 refuses). Headless and SDK runs, and the `bypassPermissions` and `dontAsk`
-modes, which don't ask a person, refuse approvals outright. So does `auto`
-mode for now, until it's checked that its classifier never answers the prompt
-on the person's behalf; use default, acceptEdits or plan mode. Asking again
-replaces the earlier ticket for the same thing.
+modes, which don't ask a person, refuse approvals outright. `auto` mode asks:
+Claude Code sends a hook's "ask" to the person, not to its classifier, and in a
+Claude project thread the prompt appears in that thread for the person to tap.
+Asking again replaces the earlier ticket for the same thing.
+
+A card tap relayed by another agent ("the person tapped Approve") doesn't
+approve anything: it reaches the agent as that agent's words, which nothing can
+check. Cards are for decisions; approving is the app's own Allow.
 
 What this stops: an agent approving or merging without the person seeing and
 allowing it, approving in a mode that doesn't ask, replaying an approval, or
@@ -160,42 +172,6 @@ agent's identity would close that; it isn't done.
 Codex can't do this yet: its hooks can't ask (an "ask" lets the command run),
 and its prompt rules can be answered by an automated reviewer or a remembered
 "approve for session". In Codex, approving stays in the person's own terminal.
-
-## Approving from elsewhere (relayed)
-
-A person can also approve in a place factory-foreman can't see, such as a
-decision card they tap in the Claude app. They turn this on themselves, in
-their own settings file `~/.factory-foreman/config.json` (outside any repo,
-theirs alone: a link, or a file others can write, doesn't count):
-
-    { "approvals": { "relay": ["claude-app"] } }
-
-`factory-foreman relay on claude-app` writes it for them: it runs only in a
-real terminal, not an agent's shell, and asks y/N first (`relay off` undoes
-it). A file that runs that command can be double-clicked to open it in
-Terminal, so there's nothing to type but y. The approve hook refuses `relay` from
-an agent's shell. Like the terminal check, this stops an honest agent, not a
-determined one that fakes a terminal.
-
-An agent never writes that file; the approve hook refuses it if it tries.
-Then the agent that saw the person's tap runs, as one plain command:
-
-    factory-foreman approve slice 1 --relayed claude-app:<card id> --tapped-at <when they tapped, UTC> --expect approve:<head shown> --as <login shown>
-
-(or `approve <step> v<N> … --expect approve:<the version's hash>`, or
-`slice merge <n> … --expect merge:<head>`). `--expect` is the action and what
-the card showed, `--as` who it said approves; if any of them no longer holds,
-it's refused. It's refused in CI and in runs marked as having no person. The
-approval is posted under the person's GitHub login with `"via": "relayed"`,
-the channel, the card's id and when they tapped it, and a slice merges once CI is green. The
-approve hook lets exactly this form through for a channel that's on, and
-refuses every other approve or merge from an agent's shell.
-
-The trust here is plain: the agent attests that the person tapped. Nothing
-checks the tap itself, so a misbehaving agent could claim one. That's the same
-honest-agent bar as everything else that runs under the person's login (see
-Approving from the chat); the record names the channel and card, so an
-approval can be traced back to what the person saw.
 
 ## Wireframes
 
@@ -408,3 +384,4 @@ worktree has its own). It isn't kept anywhere else, so `git clean -dx` and
 `git worktree remove` delete it, including notes and reviews not yet posted.
 State left at the old `.git/factory-foreman/` path is copied into each checkout
 once.
+

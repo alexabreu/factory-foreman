@@ -1,0 +1,4 @@
+#!/bin/sh
+# The plugin's own factory-foreman, on Claude Code's PATH while the plugin is on.
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
+exec node "$here/../src/cli.mjs" "$@"

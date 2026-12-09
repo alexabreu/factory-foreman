@@ -5,10 +5,11 @@
 // and head runs are real.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { digest } from '../src/approval/tickets.mjs'
 import { main } from '../src/cli.mjs'
 import { PUBLISHER } from '../src/github/publish.mjs'
 import { DEFAULTS } from '../src/config/load.mjs'
@@ -326,18 +327,14 @@ test('slice tests --replace: a person swaps frozen tests before the build is pus
   put(ana, 'e2e/AC-1.ac.mjs', `${TEST_1}// fixed\n`)
   ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
   const second = ana.g('rev-parse', 'HEAD')
-  // A card tap relayed: only with the person's opt-in that names replacing tests, and only for the commit the card showed.
+  // An agent's shell can't replace tests, whatever it claims about a card (D67): it's refused before anything runs.
   const home = mkdtempSync(join(tmpdir(), 'ff-home-'))
-  const agent = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: false, env: { ...ana.ctx().env, CLAUDECODE: '1', FACTORY_FOREMAN_USER_DIR: home } }))
-  const tap = (commit) => [ ...replace, '--relayed', 'claude-app:card-9', '--tapped-at', '2026-01-02T03:04:05Z', '--expect', `replace:${commit.slice(0, 7)}`, '--as', 'ana' ]
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app' ] } }), { mode: 0o600 })
-  assert.match((await agent(...tap(second))).err, /turned on claude-app before it covered replacing frozen tests/)
   writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app' ], relayReplace: [ 'claude-app' ] } }), { mode: 0o600 })
-  assert.match((await agent(...tap(first))).err, /isn't what this would replace now/)
-  assert.match((await agent(...tap(second).map((w) => w.replace(/^replace:/, 'approve:')))).err, /asked to approve, not to replace/)
-  const relayed = JSON.parse(ok(await agent(...tap(second), '--json')).out)
-  assert.equal(relayed.commit, second)
-  assert.deepEqual(relayed.replaced, [ { commit: first, via: 'relayed:claude-app', ref: 'card-9', tappedAt: '2026-01-02T03:04:05.000Z' } ])
+  const agent = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: false, env: { ...ana.ctx().env, CLAUDECODE: '1', FACTORY_FOREMAN_USER_DIR: home } }))
+  assert.match((await agent(...replace, '--relayed', 'claude-app:card-9', '--tapped-at', '2026-01-02T03:04:05Z', '--expect', `replace:${second.slice(0, 7)}`, '--as', 'ana')).err, /must be confirmed by a person/)
+  const first2 = JSON.parse(ok(await person(...replace, '--json')).out)
+  assert.equal(first2.commit, second)
+  assert.deepEqual(first2.replaced, [ { commit: first, via: 'terminal' } ])
   assert.equal(f.origin('rev-parse', 'factory-foreman/7-slice-1'), second)
   const pr = [ ...world.issues.values() ].find((i) => i.pr?.head === 'factory-foreman/7-slice-1')
   assert.ok(pr.comments.some((c) => c.body.includes(`**AC tests replaced** for slice 1 (were ${first.slice(0, 7)})`)))
@@ -354,7 +351,7 @@ test('slice tests --replace: a person swaps frozen tests before the build is pus
   assert.deepEqual(gated, [ third ])
   assert.match(asked.join('\n'), /after your yes they go through the base check/)
   assert.equal(replaced.commit, third)
-  assert.deepEqual(replaced.replaced.map((r) => [ r.commit, r.via ]), [ [ first, 'relayed:claude-app' ], [ second, 'terminal' ] ])
+  assert.deepEqual(replaced.replaced.map((r) => [ r.commit, r.via ]), [ [ first, 'terminal' ], [ second, 'terminal' ] ])
   assert.equal(f.origin('rev-parse', 'factory-foreman/7-slice-1'), third)
   // Once the build is pushed and iterated, the tests stay as they are.
   put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
@@ -596,50 +593,6 @@ test('chat approval: the hook\'s describe run writes a one-shot ticket; the allo
   assert.match((await inChat({ ...agentEnv, FACTORY_FOREMAN_ASK: again.nonce }).run('approve', 'slice', '1')).err, /isn't open|ticket is gone/)
 })
 
-test('relayed approval: with the person\'s own opt-in, an agent runs approve slice --relayed with what they were shown; it approves and merges', async () => {
-  const f = await feature()
-  const { ana, world } = f
-  await frozenSlice1(f)
-  put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
-  commit(ana, 'counter', 'src/counter.mjs')
-  await reviewed(ana, 1)
-  ok(await ana.run('slice', 'iterate', '1'))
-  const head = ana.g('rev-parse', 'HEAD')
-  const pr1 = [ ...world.issues.values() ].find((i) => i.pr?.head === 'factory-foreman/7-slice-1')
-  world.checks = new Map([ [ head, [ { name: 'CI', state: 'success' } ] ] ])
-  const home = mkdtempSync(join(tmpdir(), 'ff-home-'))
-  const agent = (env) => { const d = developer(world, 'ana', { isTTY: false }); const base = d.ctx; d.ctx = () => ({ ...base(), env: { CLAUDECODE: '1', FACTORY_FOREMAN_USER_DIR: home, ...env } }); d.run = (...argv) => main(argv, d.ctx); return d }
-  const relay = [ 'approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-01-02T03:04:05Z', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana' ]
-  // Not without the person's own opt-in.
-  assert.match((await agent({}).run(...relay)).err, /from claude-app aren't turned on\. Only the person turns them on/)
-  // A settings file someone else could write doesn't count, nor a reserved channel name.
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app', 'terminal' ] } }), { mode: 0o666 })
-  chmodSync(join(home, 'config.json'), 0o666)
-  assert.match((await agent({}).run(...relay)).err, /aren't turned on/)
-  chmodSync(join(home, 'config.json'), 0o600)
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'terminal:x', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana')).err, /from terminal aren't turned on/)
-  // Not in CI, not with a chat ticket too, not for another action or approver.
-  assert.match((await agent({ CI: 'true' }).run(...relay)).err, /needs a person behind it/)
-  assert.match((await agent({ FACTORY_FOREMAN_ASK: 'a'.repeat(32) }).run(...relay)).err, /doesn't also carry a chat ticket/)
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-01-02T03:04:05Z', '--expect', `merge:${head.slice(0, 7)}`, '--as', 'ana')).err, /asked to merge, not to approve/)
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-01-02T03:04:05Z', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ben')).err, /it's @ana here/)
-  // Not for a channel they didn't list, not without what they were shown, not if it changed.
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'slack:x', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana')).err, /from slack aren't turned on/)
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-01-02T03:04:05Z', '--as', 'ana')).err, /Pass --expect/)
-  // Not without when they tapped, nor a time that hasn't come.
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana')).err, /Pass --tapped-at/)
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2999-01-01T00:00:00Z', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana')).err, /is in the future/)
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-02-30T00:00:00Z', '--expect', `approve:${head.slice(0, 7)}`, '--as', 'ana')).err, /Pass --tapped-at/)
-  assert.match((await agent({}).run('approve', 'slice', '1', '--relayed', 'claude-app:card-1', '--tapped-at', '2026-01-02T03:04:05Z', '--expect', 'approve:deadbeef', '--as', 'ana')).err, /isn't what this would approve now/)
-  assert.equal(pr1.comments.filter((c) => c.login === 'ana').length, 0)
-  const done = ok(await agent({}).run(...relay))
-  assert.match(done.out, /Approved slice 1 .* Merged slice 1/)
-  assert.deepEqual(pr1.pr.merged, { sha: head, by: 'ana' })
-  const record = JSON.parse(pr1.comments.find((c) => c.login === 'ana').body.match(/record (\{.*\}) -->/)[1])
-  assert.deepEqual([ record.via, record.channel, record.ref, record.tappedAt ], [ 'relayed', 'claude-app', 'card-1', '2026-01-02T03:04:05.000Z' ])
-  assert.match(pr1.comments.at(-1).body, /\(confirmed in claude-app, as relayed by the agent, card card-1, tapped 2026-01-02T03:04:05.000Z\)/)
-})
-
 test('chat approval: a change between the prompt and the run is refused, and tickets expire', async () => {
   const world = fakeGitHub({ permissions: { ana: 'write' } })
   world.addIssue(7, '')
@@ -660,7 +613,7 @@ test('chat approval: a change between the prompt and the run is refused, and tic
   const n3 = await mint('a')
   await assert.rejects(confirm(ctx({ FACTORY_FOREMAN_ASK: old }), { flags: {}, argv: [ 'approve', 'design', 'v1' ], bind: 'a' }), /ticket is gone/)
   assert.ok(existsSync(join(asks, `${other}.json`)))
-  assert.deepEqual(await confirm(ctx({ FACTORY_FOREMAN_ASK: n3, FACTORY_FOREMAN_ASK_SESSION: 'x' }), { flags: {}, argv: [ 'approve', 'design', 'v1' ], bind: 'a' }), { via: 'claude-code-ask', session: null })
+  assert.deepEqual(await confirm(ctx({ FACTORY_FOREMAN_ASK: n3, FACTORY_FOREMAN_ASK_SESSION: 'x' }), { flags: {}, argv: [ 'approve', 'design', 'v1' ], bind: 'a' }), { via: 'claude-code-ask', session: null, call: digest('t1') })
   await assert.rejects(confirm(ctx({ FACTORY_FOREMAN_ASK: 'nope' }), { flags: {}, argv: [], bind: 'a' }), /malformed/)
 })
 

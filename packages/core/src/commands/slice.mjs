@@ -20,7 +20,7 @@ import { evidenceSection, loadProviders } from '../evidence/providers.mjs'
 import { Refusal } from '../errors.mjs'
 import { isApproved, sliceApprovers } from '../issue/records.mjs'
 import { inert, setSection, updateBody } from '../issue/sections.mjs'
-import { SEVERITIES, checkSettlements, namedFindings } from '../review/briefs.mjs'
+import { SLICE_REVIEW_OUTPUT, checkSettlements, namedFindings } from '../review/briefs.mjs'
 import { runChecks } from '../slices/checks.mjs'
 import { acGate } from '../slices/gate.mjs'
 import { acsIn, issueBranch, iterationTag, sliceBranch, slicePlan } from '../slices/plan.mjs'
@@ -285,8 +285,7 @@ async function tests(ctx, { positionals, flags, argv = [] }) {
   // agent's sandbox, so it never runs the agent's tests. The base check follows.
   let how = null
   if (replacing) {
-    const actor = await github.viewer()
-    how = await confirm(ctx, { flags, argv, bind: `replace-tests:${github.repo}:${n}:${s}:${slice.tests.commit}:${tip}`, summary: `Slice ${s} of #${n}: replace its frozen AC tests ${short(slice.tests.commit)} with ${short(tip)} (${testFiles.join(', ')}). Nothing is built on origin yet. Read the new tests first; after your yes they go through the base check, and nothing is replaced unless each fails at base for the right reason.`, question: `Replace slice ${s}'s AC tests with ${short(tip)}?`, action: 'replace', expect: tip, actor, no: 'Not replaced.' })
+    how = await confirm(ctx, { flags, argv, bind: `replace-tests:${github.repo}:${n}:${s}:${slice.tests.commit}:${tip}`, summary: `Slice ${s} of #${n}: replace its frozen AC tests ${short(slice.tests.commit)} with ${short(tip)} (${testFiles.join(', ')}). Nothing is built on origin yet. Read the new tests first; after your yes they go through the base check, and nothing is replaced unless each fails at base for the right reason.`, question: `Replace slice ${s}'s AC tests with ${short(tip)}?`, no: 'Not replaced.' })
     if (how.describe) return how.describe
   }
 
@@ -296,7 +295,7 @@ async function tests(ctx, { positionals, flags, argv = [] }) {
   if (!gate.ok) throw new Refusal(`Slice ${s}'s AC tests don't fail at base for the right reasons, so they can't be frozen:\n  - ${gate.problems.join('\n  - ')}\nFix the tests (a new tests commit replacing this one) and save again.`, { gate })
 
   await git(ctx, [ 'push', '--quiet', ...(replacing ? [ `--force-with-lease=refs/heads/${slice.branch}:${slice.tests.commit}` ] : []), 'origin', `${tip}:refs/heads/${slice.branch}` ], `Pushing ${slice.branch}`)
-  const frozen = { commit: tip, ...(replacing ? { replaced: [ ...(slice.tests.replaced ?? []), { commit: slice.tests.commit, via: how.channel ? `relayed:${how.channel}` : how.via, ...(how.channel ? { ref: how.ref, tappedAt: how.tappedAt } : {}) } ] } : {}), files: Object.fromEntries(testFiles.map((f) => [ f, sha256(contents[f]) ])), show: Object.fromEntries(showFiles.map((f) => [ f, sha256(contents[f]) ])) }
+  const frozen = { commit: tip, ...(replacing ? { replaced: [ ...(slice.tests.replaced ?? []), { commit: slice.tests.commit, via: how.via } ] } : {}), files: Object.fromEntries(testFiles.map((f) => [ f, sha256(contents[f]) ])), show: Object.fromEntries(showFiles.map((f) => [ f, sha256(contents[f]) ])) }
   const updated = writeSlice(ctx.stateDir(), { ...slice, tests: frozen })
   await postSliceRecord(github, { issue: n, slice: updated, text: `**AC tests ${replacing ? `replaced** for slice ${s} (were ${short(slice.tests.commit)}), frozen` : 'frozen** for slice ' + s} at ${short(tip)}: ${testFiles.length} test file(s) covering ${plan.acs.join(', ')}${showFiles.length ? `, ${showFiles.length} show script(s)` : ''}. Each fails at base ${short(slice.base.sha)} for the right reason (${[ ...new Set(gate.base.map((b) => b.kind)) ].join(', ')}).` })
   return { out: `${replacing ? `Replaced slice ${s}'s AC tests (were ${short(slice.tests.commit)}); froze them` : `Froze slice ${s}'s AC tests`} at ${short(tip)}: ${[ ...testFiles, ...showFiles ].join(', ')}. Build the slice, then: factory-foreman slice review ${s}, then slice iterate ${s}.`, json: frozen }
@@ -337,7 +336,7 @@ async function review(ctx, { positionals, flags }) {
     `You are the ${reviewer} reviewer. Follow your agent instructions (the ${reviewer} agent), and load the repo's standards skill for your role if it has one.`,
     `Review slice ${s} of issue #${n} at ${short(tip)}: the change since its frozen AC tests. The tests aren't yours to change, but say if one doesn't really test its criterion.`,
     '', '<diff>', diff, '</diff>', '',
-    `Reply with only a JSON array of findings: [{ "id": "<short-id>", "severity": "${SEVERITIES.join('|')}", "text": "…", "where": "<file:line>" }]. Reply [] when there is nothing to fix.`,
+    SLICE_REVIEW_OUTPUT,
   ].join('\n') }))
   return { out: [ `Review of slice ${s} at ${short(tip)}.`, ...briefs.flatMap((b) => [ '', `=== ${b.reviewer} (run as a subagent: the ${b.reviewer} agent) ===`, b.brief ]), '', `Settle every finding, then: factory-foreman slice review save ${s} --findings <file>` ].join('\n'), json: { slice: s, head: tip, briefs } }
 }
@@ -536,12 +535,10 @@ export async function mergeChecks(ctx, github, n, s, { readOnly = false, approve
 }
 
 // Merges a slice that passed mergeChecks (or records one merged on GitHub), then restacks.
-export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = null, relay = null) {
-  const card = relay?.channel ? `, card ${relay.ref}, tapped ${relay.tappedAt}` : ''
-  const how = !via ? '' : ` (confirmed ${via === 'claude-code-ask' ? 'in the chat' : via === 'terminal' ? 'in a terminal' : `in ${via.replace(/^relayed:/, '')}, as relayed by the agent${card}`})`
-  const relayed = relay?.channel ? { relayed: { channel: relay.channel, ref: relay.ref, tappedAt: relay.tappedAt } } : {}
+export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = null) {
+  const how = !via ? '' : ` (confirmed ${via === 'claude-code-ask' ? 'in the chat' : 'in a terminal'})`
   if (pr.state === 'MERGED') {
-    const merged = writeSlice(ctx.stateDir(), { ...slice, state: 'merged', merged: { sha, at: ctx.now().toISOString(), ...relayed } })
+    const merged = writeSlice(ctx.stateDir(), { ...slice, state: 'merged', merged: { sha, at: ctx.now().toISOString() } })
     await postSliceRecord(github, { issue: n, slice: merged, text: `**Slice ${s} merged** at ${short(sha)} into ${slice.base.branch} (merged on GitHub; checks confirmed)${how}.` })
     const restacked = await restack(ctx, github, n, s, slice)
     await updateChecklist(ctx, github, n)
@@ -549,7 +546,7 @@ export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = n
   }
   if (pr.isDraft) await github.markReady(slice.pr)
   await github.mergePr(slice.pr, sha)
-  const merged = writeSlice(ctx.stateDir(), { ...slice, state: 'merged', merged: { sha, at: ctx.now().toISOString(), ...relayed } })
+  const merged = writeSlice(ctx.stateDir(), { ...slice, state: 'merged', merged: { sha, at: ctx.now().toISOString() } })
   await postSliceRecord(github, { issue: n, slice: merged, text: `**Slice ${s} merged** at ${short(sha)} into ${slice.base.branch}${how}.` })
   const restacked = await restack(ctx, github, n, s, slice)
   await updateChecklist(ctx, github, n)
@@ -568,9 +565,9 @@ async function merge(ctx, { positionals, flags = {}, argv = [] }) {
   const summary = pr.state === 'MERGED'
     ? `#${slice.pr} was merged on GitHub at ${short(sha)}, approved by @${approvers.join(', @')} with CI green.`
     : `Slice ${s} (#${slice.pr}) at ${short(sha)} into ${pr.baseRefName}, approved by @${approvers.join(', @')}, CI green (${checks.length} check(s)).`
-  const how = await confirm(ctx, { flags, argv, bind: `merge:${github.repo}:${n}:${s}:${slice.pr}:${sha}:${pr.baseRefName}:${pr.state}`, summary, question: pr.state === 'MERGED' ? `Record slice ${s} as merged?` : `Merge slice ${s}?`, action: 'merge', expect: sha, actor: flags.relayed !== undefined ? await github.viewer() : null, no: pr.state === 'MERGED' ? 'Not recorded.' : 'Not merged.' })
+  const how = await confirm(ctx, { flags, argv, bind: `merge:${github.repo}:${n}:${s}:${slice.pr}:${sha}:${pr.baseRefName}:${pr.state}`, summary, question: pr.state === 'MERGED' ? `Record slice ${s} as merged?` : `Merge slice ${s}?`, no: pr.state === 'MERGED' ? 'Not recorded.' : 'Not merged.' })
   if (how.describe) return how.describe
-  return finishMerge(ctx, github, n, s, ready, how.channel ? `relayed:${how.channel}` : how.via, how)
+  return finishMerge(ctx, github, n, s, ready, how.via)
 }
 
 // ── list ────────────────────────────────────────────────────────────────────

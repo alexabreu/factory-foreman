@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import process from 'node:process'
 import { createInterface } from 'node:readline/promises'
 import { issueNumber, parseArgs } from './args.mjs'
+import { verify } from './approval/verify.mjs'
 import { approve } from './commands/approve.mjs'
 import { amend, checkpoint } from './commands/checkpoint.mjs'
 import { draft } from './commands/draft.mjs'
@@ -14,7 +15,6 @@ import { note } from './commands/note.mjs'
 import { review } from './commands/review.mjs'
 import { slice } from './commands/slice.mjs'
 import { status } from './commands/status.mjs'
-import { relay } from './commands/relay.mjs'
 import { wireframes } from './commands/wireframes.mjs'
 import { loadConfig } from './config/load.mjs'
 import { Refusal } from './errors.mjs'
@@ -24,7 +24,7 @@ import { detectHarness, gitCommonDir, stateDir, worktreeDraftPath } from './stat
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
-export const COMMANDS = { note, draft, wireframes, review, checkpoint, amend, approve, slice, status, relay }
+export const COMMANDS = { note, draft, wireframes, review, checkpoint, amend, approve, slice, status }
 
 const HELP = `factory-foreman ${version}
 
@@ -46,7 +46,7 @@ const HELP = `factory-foreman ${version}
   slice merge <n>                      (a person, in their own terminal)
   slice list
   status
-  relay <on|off> <channel>             turn approvals from a Claude card on or off (a person, in their own terminal)
+  verify <record.json> --transcript <session.jsonl>   match a chat approval record to its tool call
 
 Every issue command takes --issue <n>, or reads it from a factory-foreman/<n> branch.
 Add --json for machine-readable output.`
@@ -125,6 +125,10 @@ export async function main(argv, makeContext = context) {
   if (command === '--version' || command === 'version') return { code: 0, out: version }
   if (!command || command === '--help' || command === 'help') return { code: 0, out: HELP }
   const run = COMMANDS[command]
+  if (command === 'verify') {
+    try { const r = verify(rest); return { code: 0, out: rest.includes('--json') ? JSON.stringify(r.json, null, 2) : r.out } } catch (error) { return { code: error instanceof Refusal ? 2 : 1, err: `${error instanceof Refusal ? 'Refused' : 'Error'}: ${error.message}` } }
+  }
+  if (command === 'relay') return { code: 1, err: 'Relayed card approvals were removed (D67): in Claude Code the agent runs the command and you tap Allow; elsewhere, in a terminal. Nothing to turn on.' }
   if (!run) return { code: 1, err: `Unknown command "${command}". Run factory-foreman --help.` }
   const args = parseArgs(rest, { booleans: [ 'json', 'blocking', 'reset', 'extract', 'headless', 'save', 'replace' ] })
   try {

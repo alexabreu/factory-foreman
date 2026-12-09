@@ -65,3 +65,52 @@ jobs:
           name: sample-target-test-results
           path: fixtures/sample-target/test-results/
           retention-days: 7
+
+  plugin-and-apm:
+    name: Plugin and APM package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLAUDE_CODE_VERSION: 2.1.337
+      APM_VERSION: 0.40.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Claude Code's strict plugin check
+        run: |
+          npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          # Strict, except the one warning about claude.ai, which refuses a bin/ folder: this plugin is for
+          # Claude Code, which puts bin/ on the agent's PATH (factory-foreman's own CLI).
+          out=$(claude plugin validate packages/core 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          found=$(echo "$out" | sed -nE 's/^⚠ Found ([0-9]+) warnings?:$/\1/p' | awk '{ n += $1 } END { print n + 0 }')
+          bin=$(echo "$out" | grep -c "claude.ai refuses a plugin with files in its bin/ folder" || true)
+          # Fails closed: warnings printed in a shape this doesn't parse count as unexpected.
+          # (Plugin directory warnings, such as a missing listing icon, are the catalog's and don't change the verdict.)
+          if [ "$found" -eq 0 ] && { [ "$bin" -gt 0 ] || { echo "$out" | grep -q "passed with warnings" && ! echo "$out" | grep -q "plugin directory warning"; }; }; then
+            echo "Couldn't count the validator's warnings"; exit 1
+          fi
+          [ "$found" -le "$bin" ] || { echo "Plugin warnings other than the claude.ai bin/ one: $found"; exit 1; }
+          claude plugin validate --strict .
+      - name: Install the pinned APM, checked against tools/apm.sha256
+        run: |
+          mkdir -p "$RUNNER_TEMP/apm"
+          cd "$RUNNER_TEMP/apm"
+          curl -fsSL -o apm-linux-x86_64.tar.gz "https://github.com/microsoft/apm/releases/download/v$APM_VERSION/apm-linux-x86_64.tar.gz"
+          grep ' apm-linux-x86_64.tar.gz$' "$GITHUB_WORKSPACE/tools/apm.sha256" | sha256sum --check --strict
+          tar -xzf apm-linux-x86_64.tar.gz
+          echo "$RUNNER_TEMP/apm/apm-linux-x86_64" >> "$GITHUB_PATH"
+      - name: APM installs the package and audits what it deployed
+        working-directory: fixtures/apm-consumer
+        run: |
+          apm install
+          apm audit --ci
+          # Personas and skills only: hooks ship in the plugin (one home), not through APM.
+          test ! -e .claude/settings.json
+          test ! -e .codex/hooks.json
+          test -f .claude/agents/code-reviewer.md
+          test -f .claude/skills/factory-foreman/SKILL.md

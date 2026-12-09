@@ -7,6 +7,10 @@ their sources and history, are in [decisions.md](decisions.md).
 It follows the vision document "factory-foreman: vision, proposal and plan review" (12 Nov 2026), which revised
 the first draft of this plan after an independent review. Nothing below was live-tested unless it says so.
 
+> **Status, 9 Dec 2026:** this plan (M1) is paused while a working end-to-end demo comes first. Two parts changed
+> since it was written, and the sections below say so: approving is now the app's own Allow (D67), and the App
+> merges slices after that Allow (D68). The rest stands as the plan, not as a description of what's built.
+
 ## Contents
 
 1. [What we're building](#what-were-building)
@@ -273,7 +277,7 @@ There's no runner process. Four things do the job:
 | --- | --- | --- |
 | `sync` | SessionStart, and UserPromptSubmit rate-limited | Pulls new GitHub comments, reviews and check results since the cursor and gives the agent a "since you last looked" note |
 | `ready` | Stop | A nudge, not a check: reads the readiness result that `slice iterate` (or `publish --check`) cached. When something is ready and the person hasn't been asked about this exact version or head, it asks the agent to put the readiness question, which names the slice's patch id so the answer can be matched. Uses `stop_hook_active` so it never loops, and is idempotent when VS Code reads both `.claude/settings.json` and `.github/hooks/` |
-| `capture` | PreCompact, SessionEnd, Stop; PostToolUse on the harness's question tool; UserPromptSubmit | Decision capture (existing), provenance for the current stage, and **approval events**: written only here, from the question tool's result or a card answer the platform attests. Free text from relayed or peer-session messages is recorded but never counts as an approval |
+| `capture` | PreCompact, SessionEnd, Stop; PostToolUse on the harness's question tool; UserPromptSubmit | Decision capture (existing) and provenance for the current stage. Approval events come from factory-foreman itself, after the harness's own Allow or a terminal y (D67); a teammate's GitHub approval counts too (D44). Free text, card answers and relayed or peer-session messages are recorded but never count as an approval |
 | `guard` | PreToolUse | **Records** edits to tests and to earlier slices' files and asks the agent for a reason. **Denies** only the denials in principle 2: an agent merging (`gh pr merge`, `gh stack merge`), approving a PR (`gh pr review --approve`, the reviews API), writing approval events or the ledger directly, editing hook configuration (`.claude/settings*.json`, `.codex/hooks.json`, `.github/hooks/`, the APM-deployed hook files), and writing the person's own settings (`~/.factory-foreman`, `~/.claude`, `~/.codex`) |
 
 ### The readiness question
@@ -284,26 +288,24 @@ There's no runner process. Four things do the job:
   card. The agent never tells the person to type or run a command.
 - The answer is recorded in the decision shape above. "Not yet" isn't asked again until the version or head
   changes. "Changes" becomes notes to work on.
-- In chat, plain words ("approve slice 2") are the same answer.
+- The answer is a decision, not the approval (D67). On "publish", the agent runs `factory-foreman approve slice <n>`
+  as one plain command, and the person's tap on the harness's own Allow is the approval.
 
 ### Merge authority
 
-- **In M1, the person merges slice PRs on GitHub.** The App authors the PRs, so the developer (or a teammate) approves
-  and merges natively, and `sync` records the merge in the trail. Nothing more is needed to start.
-- **Later, only if real use shows the need:** the App merges a slice after a recorded answer. Slices into the feature
-  branch then need one of:
-  - the person's approval from the readiness question or a card, captured by the `capture` hook and matched to the
-    slice's **patch id** (its diff against its base), so a server-side rebase of the stack doesn't invalidate it; or
-  - an approval on the slice PR by a teammate, meaning a person with write access other than the developer whose
-    login dispatches the workflow.
-
-  Then **the App performs the merge** through the publish workflow, with `PUT /pulls/{n}/merge` and `sha=` set to
-  the head it checked, so a push in between makes the merge fail. Never the agent's own `gh` command.
+- **The App merges a slice after the person's Allow (D68).** The approval is the person's tap on the harness's own
+  Allow (D67), recorded by factory-foreman against the slice PR's head. Then **the App performs the merge** through
+  the publish workflow, and only at the head that was approved, so a push in between stops it. A stacked PR refuses
+  `gh pr merge` (spike S1), so it goes through `gh stack merge` or GitHub's asynchronous merge API; how that holds
+  the merge to the approved head is tested with the App's token first. Never the agent's own `gh` command, and not the person's login.
+- **A teammate's approval** on the slice PR counts the same (D44): a person with write access other than the
+  developer whose login dispatches the workflow.
 - **The feature PR into the base branch:** GitHub's normal review and merge. A person decides.
 - **Why not an allow rule:** allow rules for `factory-foreman approve` and `factory-foreman slice merge` were tried
-  on 11 Nov; Claude Code's auto mode still blocked the agent's merges after a relayed tap ("Merge Without Review").
-  The merge has to happen outside the agent.
-- **Either way, never the agent.** If the App's merge is ever adopted and fails, the person merges on GitHub.
+  on 11 Nov; Claude Code's auto mode still blocked the agent's merges ("Merge Without Review"). The merge has to
+  happen outside the agent.
+- **Not built yet:** today `approve slice` merges with the person's own `gh` login once CI is green. Moving that
+  merge to the App comes before the M1 rebuild. If the App's merge fails, the person merges on GitHub.
 
 ### Threat model
 
@@ -325,7 +327,7 @@ authors the PRs, the person can approve them on GitHub.
 | --- | --- |
 | Publishing snapshots and deltas | Writes issue artifacts and the issue body |
 | Opening PRs | Opens slice and feature PRs, so the person can approve them on GitHub |
-| Merging slices (later) | Merges an approved slice once the recorded approval matches the slice's patch id; in M1 the person merges on GitHub |
+| Merging slices | Merges a slice after the person's Allow (D67), or a teammate's approval on GitHub, at the head that was approved (D68) |
 
 **No App key on a laptop.** The prototype kept `app.pem` in `~/.config/factory-foreman` and signed locally. That's
 gone: the key exists only as a GitHub environment secret in the publisher repo (D62), and the CLI dispatches the
@@ -527,7 +529,7 @@ words, formats or ideas, not the tool), **Optional** (a team can plug it in, or 
 
 | Tier | Harness | What works | Known gaps |
 | --- | --- | --- | --- |
-| 1 | Claude Code | Everything: hooks, AskUserQuestion, subagents with tool limits, transcripts with model, effort and tokens | Auto mode blocks agent merges (why the App merges) |
+| 1 | Claude Code | Everything: hooks, AskUserQuestion, subagents with tool limits, transcripts with model, effort and tokens | Auto mode blocks allow-rule merges (why the App merges); a hook's "ask" still reaches the person there (D67) |
 | 2 | Codex CLI | Hooks (Stop continues the turn), subagents, rollout logs with model, effort and tokens | A changed hook is skipped until the person re-trusts it; agents' `tools` limits are dropped, so reviewers aren't read-only; the question UI in default mode is unverified |
 | 3 | Copilot / VS Code | Agents, skills, hooks through APM | Stop continuation and matchers unverified; no provenance fields; the readiness question falls back to chat |
 
@@ -607,11 +609,11 @@ Paths are under `packages/core/` (`src/…` and `apm/…`).
 
 | Module | Why |
 | --- | --- |
-| Chat approval tickets, `approve slice`, the approve-guard's ticket and relay paths | One approval path: a recorded answer in chat or on a card, and the App merges |
+| The approve-guard's relay path (removed 9 Dec) | One approval path: the app's own Allow, through the chat ticket (D67) |
 | Slice restack and retarget | `gh stack` |
 
-Relayed approvals (#11) aren't deleted outright: their record (channel, reference, what was shown, who answered)
-becomes the decision shape in the ledger.
+Relayed approvals (#11) were removed on 9 Dec (D67): a relayed tap reached the agent only as another agent's words.
+Card answers stay in the ledger as decisions, not approvals.
 
 ### Add
 

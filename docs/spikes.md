@@ -51,6 +51,11 @@ For the plan: `doctor --ci` runs `apm audit --ci --no-drift` while the package c
 `deployed_file_hashes` in `apm.lock.yaml` itself, so a hand-edited deployed file still fails. Report the symlink
 drift to APM.
 
+**Re-run on APM 0.40.0 (9 Dec):** the same script, same stand-in. Every one of the 15 `apm audit --ci` checks
+passes, through the pnpm symlink and from a plain directory: the symlink drift and the `content-integrity` finding
+are gone. So the `--no-drift` workaround isn't needed on 0.40. Since then the real package deploys no hooks (they
+ship in the plugin), and CI installs and audits it with 0.40 in `fixtures/apm-consumer`.
+
 ## C. Hooks in Codex and VS Code
 
 From the current docs ([Codex hooks](https://learn.chatgpt.com/docs/hooks), [VS Code agent hooks](https://code.visualstudio.com/docs/agent-customization/hooks),
@@ -103,3 +108,50 @@ preview in `gh`).
 For the plan: diffs are computed from the history, so the `Changelog` artifact doesn't need to keep full copies,
 and the stale-write check compares the version a draft started from with the latest `version`. Issue artifacts
 are still preview in `gh`, so the calls stay in `github/gh.mjs` behind one function each.
+
+# Week-1 spikes for the thin runner
+
+Run 12 Nov 2026 on `alexabreu/alexabreu-factory-foreman-sample`, on `spike/` branches, with gh **2.103.2** and
+gh-stack **v0.3.0**, using the developer's own login. Only the findings still in use are kept here: S1 (stacked
+PRs, with S2's stack-link result) and S5 (OpenSpec). The rest of S2 and S6 (media and the App token) was
+superseded by D60 and D66, which record their conclusions; S3 and S4 weren't run.
+
+## S1. `gh stack` with a feature branch as trunk
+
+- `gh stack init --base spike/s1-feature spike/s1-slice-1` works without prompts when the first branch is named
+  (with no name it stops: "interactive input required"). `gh stack add -m` on a branch with no commits yet commits
+  there instead of making a new branch.
+- `gh stack submit --auto` pushed both branches and opened draft PRs #4 and #5, with #4 based on the feature
+  branch and #5 on slice 1, and linked them as stack #6. The PRs are authored by whoever runs it.
+- A commit pushed straight to the feature branch underneath the stack: `gh stack rebase` restacked both slices
+  onto it and `gh stack push` updated the PRs, with no conflicts and no prompts.
+- `gh stack view --json` gives each branch's head, base, PR and `needsRebase`, which is what `sync` needs.
+- `gh stack link [--base]` links existing PRs into a stack without local tracking: the route for PRs the App opens.
+- Merging a stacked PR needs GitHub's asynchronous merge API: `gh pr merge` refuses ("part of a stack and must be
+  merged using the asynchronous merge REST API"). `gh stack merge 4 --squash --yes` merged the bottom slice into the
+  feature branch, and GitHub retargeted the next PR (#5) onto the feature branch by itself. Merging the whole stack
+  at once is refused while any PR in it is still a draft.
+- Once every slice is merged, the stack can't be extended: `gh stack add` says to start a new stack with `gh stack
+  init`. So with merge-as-approved (D12), a slice built after everything below it has merged starts a new stack on
+  the same feature branch. That works; the feature PR still gathers them all.
+- For the plan: a stacked slice is merged with `gh stack merge <n>` or the asynchronous merge API, never `gh pr
+  merge`. Neither was tried with the App's token.
+- From S2 (the rest of S2 is superseded): the App opened a second PR (#10) on top of #9, then `gh stack link --base
+  main 9 10`, run with the App's token in the workflow (no local stack state), linked them as stack #11. So the
+  developer's login pushes the slice branches, and the workflow opens the PRs as the App and stacks them.
+
+## S5. OpenSpec deltas
+
+Read from OpenSpec's own docs (`docs/writing-specs.md`). OpenSpec files are plain Markdown, which the agent writes
+directly; nothing needs its CLI on a developer's machine.
+
+- A spec is requirements (one `SHALL`/`MUST` each) with GIVEN / WHEN / THEN scenarios. A change carries
+  `## ADDED`, `## MODIFIED` (the full new text) and `## REMOVED` (with why) requirement sections; archiving
+  appends, replaces and drops them in the living spec.
+- OpenSpec keeps the *how* in `design.md`, which has no delta format. So it fits Shape (criteria map to
+  requirements and scenarios, and their revisions to deltas) but not Design: the walkthrough's Design v1 to v2
+  change (the data source and a signature) is exactly the kind it leaves out.
+- For the plan (D40, provisional): Shape revisions are written as OpenSpec deltas, which also feed the archive. Design revisions get
+  our own "Changed since vN" with the same three headings (added, modified, removed) over contracts, approach and
+  slices. OpenSpec's own `validate --strict` and `archive` run in CI or the publish workflow (`npx` in Actions), not
+  locally.

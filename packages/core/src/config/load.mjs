@@ -34,7 +34,6 @@ export const DEFAULTS = Object.freeze({
   checks: { tiers: { slice: [] } },
   evidence: { reports: [ 'test-results/**/*.xml' ], providers: null },
   preview: null,
-  evals: { dir: 'evals', judge: null, maxDrop: 5 },
 })
 
 // Arrays of globs concatenate and dedupe; every other array and scalar is replaced.
