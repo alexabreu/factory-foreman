@@ -296,7 +296,9 @@ test('slice review save takes a bare list of findings when the slice has one rev
   ok(await ana.run('slice', 'review', 'save', '1', '--findings', file))
   assert.deepEqual(namedFindings([], [ 'a', 'b' ]), [])
   assert.match(checkSettlements([], [ 'a', 'b' ])[0], /needs \{ "reviewers": \{ "<name>": \[ … \] \} \}\.$/)
-  assert.match(checkSettlements({}, [ 'a' ])[0], /, or just the list of findings\.$/)
+  assert.match(checkSettlements({}, [ 'a' ], { bare: true })[0], /, or just the list of findings\.$/)
+  // A Shape or Design save takes only the named form, so it doesn't offer the list.
+  assert.match(checkSettlements([], [ 'a' ])[0], /needs \{ "reviewers": \{ "<name>": \[ … \] \} \}\.$/)
 })
 
 test('slice tests freezes AC tests added to a file of earlier tests: only the tests it adds must fail at base', async () => {

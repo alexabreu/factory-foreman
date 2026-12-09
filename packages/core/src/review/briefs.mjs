@@ -92,10 +92,10 @@ export const namedFindings = (findings, reviewers) => Array.isArray(findings) &&
 
 // Checks a settled findings file against the reviewers the step needs.
 // Returns a list of problems; empty means it can be saved.
-export function checkSettlements(findings, reviewers) {
+export function checkSettlements(findings, reviewers, { bare = false } = {}) {
   const problems = []
   const given = findings?.reviewers
-  if (!given || typeof given !== 'object' || Array.isArray(given)) return [ `The findings file needs { "reviewers": { "<name>": [ … ] } }${reviewers.length === 1 ? ', or just the list of findings' : ''}.` ]
+  if (!given || typeof given !== 'object' || Array.isArray(given)) return [ `The findings file needs { "reviewers": { "<name>": [ … ] } }${bare && reviewers.length === 1 ? ', or just the list of findings' : ''}.` ]
   for (const name of reviewers) {
     if (!(name in given)) problems.push(`${name} is missing; add "${name}": [] if it found nothing.`)
   }

@@ -305,7 +305,7 @@ async function review(ctx, { positionals, flags }) {
     if (typeof flags.findings !== 'string') throw new Refusal(`Name the settled findings: factory-foreman slice review save ${s} --findings <file>.`)
     let findings
     try { findings = namedFindings(JSON.parse(readFileSync(flags.findings, 'utf8')), reviewers) } catch (error) { throw new Refusal(`Can't read ${flags.findings} as JSON: ${error.message}`) }
-    const problems = checkSettlements(findings, reviewers)
+    const problems = checkSettlements(findings, reviewers, { bare: true })
     if (problems.length) throw new Refusal(`The review can't be saved yet:\n  - ${problems.join('\n  - ')}`, { problems })
     mkdirSync(join(ctx.stateDir(), 'reviews'), { recursive: true })
     writeFileSync(reviewPath(ctx.stateDir(), s, tip), `${JSON.stringify({ slice: s, head: tip, savedAt: ctx.now().toISOString(), reviewers: Object.fromEntries(reviewers.map((r) => [ r, findings.reviewers[r] ])) }, null, 2)}\n`)
