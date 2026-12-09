@@ -18,9 +18,9 @@ import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSyn
 import { homedir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 
-// Modes where Claude Code is known to ask the person. Auto mode is left out until a live
-// check shows its classifier never settles the hook's "ask" on the person's behalf.
-const ASKS = [ 'default', 'acceptEdits', 'plan' ]
+// Modes where Claude Code asks the person. In auto mode the hook's "ask" goes to the person,
+// not the classifier (Claude Code's hooks docs; checked live 9 Dec: the prompt waited for a tap).
+const ASKS = [ 'default', 'acceptEdits', 'plan', 'auto' ]
 // Where the CLI keeps tickets; the CLI owns this path (src/approval/ask.mjs).
 const asksDir = () => process.env.FACTORY_FOREMAN_ASKS_DIR || join(homedir(), '.factory-foreman', 'asks')
 const NONCE = /^[a-f0-9]{32}$/
