@@ -2,8 +2,7 @@ import { SEVERITIES } from '../../src/review/briefs.mjs'
 import { findingsFrom } from './findings.mjs'
 
 // Small, objective checks the criteria compose. Each returns { passed, evidence },
-// so every score explains itself. Adapted from the predecessor's eval checks
-// (flight-components/factory/evals/lib/checks.mjs).
+// so every score explains itself. Adapted from the predecessor's eval checks.
 const excerpt = (text, index, length) => text.slice(Math.max(0, index - 60), index + length + 60).replaceAll('\n', ' ').trim()
 
 export function matches(text, pattern) {

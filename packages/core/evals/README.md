@@ -13,8 +13,9 @@ node evals/run.mjs --persona code-reviewer --harness codex --runs 3
 
 - `cases/` holds **synthetic** seeded-defect cases against the public sample app. Each has `scenario.json` (the
   task and its input files), `criteria.mjs` (weighted checks), and `files/`.
-- Cases built from **private** repositories (for example flight-components) never enter this repo. Keep them
+- Cases built from **private** repositories never enter this repo. Keep them
   where they came from and pass `--cases <dir>`.
 - Full results, including every reply, go to `evals/results/`, which git ignores. Only aggregate scores (mean,
   spread, per criterion) are recorded publicly, never a reply, diff, file path or code excerpt from a private case.
-- Nothing in a case is executed; the model only reads it.
+- A case's `criteria.mjs` is imported and run by the grader. The model gets only the task and the case's input
+  files, and runs from a fresh empty directory: Claude with its built-in tools off, Codex in a read-only sandbox.

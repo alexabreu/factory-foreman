@@ -1,5 +1,5 @@
 // Written before any variant ran on this case. Recall lines are graded by the rubric judge (kind: 'recall'); the rest stay as code.
-import { absent, matches, noFindingsAbove } from '../../../lib/checks.mjs'
+import { matches } from '../../../lib/checks.mjs'
 
 export default [
   { text: "Flags that the clear button has no accessible name", weight: 3, kind: "recall", check: o => matches(o, /(accessible name|aria-label|button-name|no (text|label|name))[^\n]{0,200}(button|icon|clear)|(icon|button)[^\n]{0,160}(no (accessible )?name|unlabell?ed|aria-label|button-name)/iu) },

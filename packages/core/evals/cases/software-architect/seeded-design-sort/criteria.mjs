@@ -1,5 +1,5 @@
 // Written before any variant ran on this case. Recall lines are graded by the rubric judge (kind: 'recall'); the rest stay as code.
-import { absent, matches, noFindingsAbove } from '../../../lib/checks.mjs'
+import { matches } from '../../../lib/checks.mjs'
 
 export default [
   { text: "Names compareTitles in src/reading-list.ts as the existing comparator to reuse instead of a new one", weight: 3, kind: "recall", check: o => matches(o, /compareTitles/u) },

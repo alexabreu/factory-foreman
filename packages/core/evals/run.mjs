@@ -14,7 +14,8 @@
 //
 // --cases defaults to evals/cases (synthetic cases, public). Cases built from
 // private repositories live outside this package and are passed with --cases.
-// Nothing in a case is executed; the model only reads it.
+// A case's criteria.mjs is imported and run by the grader; the model gets only the
+// task and the case's input files, from an empty directory (see command()).
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -111,7 +112,9 @@ export function reply(stdout, stderr = '') {
       return { stdout: j.result, tokens: tokens || null, usage, costUsd: j.total_cost_usd ?? null }
     }
   } catch { /* plain text */ }
-  const plain = `${stderr}\n${stdout}`.replace(/\u001b\[[0-9;]*m/gu, '') // Codex colours its summary
+  // Codex colours its summary.
+  // eslint-disable-next-line no-control-regex
+  const plain = `${stderr}\n${stdout}`.replace(/\u001b\[[0-9;]*m/gu, '')
   const m = /tokens used\s*:?\s*([\d,]+)/iu.exec(plain)
   return { stdout, tokens: m ? Number(m[1].replace(/,/gu, '')) : null, costUsd: null }
 }

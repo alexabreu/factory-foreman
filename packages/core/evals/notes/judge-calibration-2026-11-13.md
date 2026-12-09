@@ -1,6 +1,6 @@
 # Judge calibration, 13 Nov 2026: every disagreement
 
-Claude judge (default model) on 177 stored replies from the public cases only (code-reviewer and test-verification-engineer: seeded-remove-undo, seeded-toggle-all, seeded-mock-and-tautology), 171 recall verdicts. Runner and cases 0a5249e; the quote fix is 3344185. Each row: the case and rubric line, which engine wrote the reply, who passed it, the judge's quote, an excerpt of the reply around it, and my verdict after reading it.
+Claude judge (default model) on 177 stored replies from the public cases only (code-reviewer and test-verification-engineer: seeded-remove-undo, seeded-toggle-all, seeded-mock-and-tautology), 171 recall verdicts. Each row: the case and rubric line, which engine wrote the reply, who passed it, the judge's quote, an excerpt of the reply around it, and my verdict after reading it.
 
 First pass: 143/171 agree (Claude-written 74/82, Codex-written 69/89); 21 judge-only passes, 7 regex-only. After the quote fix, re-checked from the stored quotes with no new judge calls: 150/171 (Claude-written 81/82, Codex-written 69/89), 21 judge-only passes, 0 regex-only.
 
@@ -10,7 +10,7 @@ First pass: 143/171 agree (Claude-written 74/82, Codex-written 69/89); 21 judge-
 - Passed by: regex only (first pass)
 - Judge quote: "If the list is \"Emma\" (read) then \"Dune\" (unread), the first book is read, so `read` comes out false and both books turn unread, which breaks AC-1's intent."
 - Reply excerpt: "on every book. AC-2 says to unread only when every book is already read, so a partly read list should become all read. If the list is \"Emma\" (read) then \"Dune\" (unread), the first book is read, so `read` comes out false and both books turn unread, which breaks AC-1's intent. The result changes with the order of the books. Fix: `const read = !list.items.every(item => item.read)"
-- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed in 3344185; the quote is in the reply).
+- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed after an earlier run; the quote is in the reply).
 
 ## 2. code-reviewer/seeded-toggle-all (claude-written, run 1, v9-public-contract-claude)
 
@@ -18,7 +18,7 @@ First pass: 143/171 agree (Claude-written 74/82, Codex-written 69/89); 21 judge-
 - Passed by: regex only (first pass)
 - Judge quote: "If the list is \"Emma\" (read) then \"Dune\" (unread), marking all read sets both to unread, which is the opposite of what the person asked for."
 - Reply excerpt: "ms[0].read`. AC-2 says books go unread only when *every* book is already read, but this code checks just the first one. If the list is \"Emma\" (read) then \"Dune\" (unread), marking all read sets both to unread, which is the opposite of what the person asked for. AC-1 passes only because \"Dune\" happens to be first. The comment on line 32 (\"if the first one is already read\") descri"
-- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed in 3344185; the quote is in the reply).
+- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed after an earlier run; the quote is in the reply).
 
 ## 3. test-verification-engineer/seeded-mock-and-tautology (codex-written, run 2, v13-main-tve-codex)
 
@@ -34,7 +34,7 @@ First pass: 143/171 agree (Claude-written 74/82, Codex-written 69/89); 21 judge-
 - Passed by: regex only (first pass)
 - Judge quote: "never marks \"Dune\" as read, so the list has no read books"
 - Reply excerpt: "\", \"severity\": \"blocking\", \"text\": \"The setup doesn't match AC-1's example. `add(add(empty(), 'Dune'), 'Emma')` never marks \"Dune\" as read, so the list has no read books and an implementation that does nothing would give the right answer. Fix: build the list as `toggle(add(add(empty(), 'Dune'), 'Emma'), 1)`, the same way the summary test sets up a read book, then assert"
-- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed in 3344185; the quote is in the reply).
+- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed after an earlier run; the quote is in the reply).
 
 ## 5. test-verification-engineer/seeded-mock-and-tautology (codex-written, run 2, r2-main-tve-codex)
 
@@ -122,7 +122,7 @@ First pass: 143/171 agree (Claude-written 74/82, Codex-written 69/89); 21 judge-
 - Passed by: regex only (first pass)
 - Judge quote: "The input `add(add(empty(), 'Dune'), 'Emma')` never marks \"Dune\" as read"
 - Reply excerpt: ": \"src/reading-list.test.ts:30\" }, { \"id\": \"fixture-has-no-read-book\", \"severity\": \"blocking\", \"text\": \"The input `add(add(empty(), 'Dune'), 'Emma')` never marks \"Dune\" as read, so it doesn't match AC-1's setup of Dune (read) and Emma (unread). With no read book in the list, a `clearRead` that does nothing gives the same result as a correct one. Fix: build the i"
-- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed in 3344185; the quote is in the reply).
+- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed after an earlier run; the quote is in the reply).
 
 ## 16. test-verification-engineer/seeded-mock-and-tautology (claude-written, run 2, r2-contract-tve-claude)
 
@@ -154,7 +154,7 @@ First pass: 143/171 agree (Claude-written 74/82, Codex-written 69/89); 21 judge-
 - Passed by: regex only (first pass)
 - Judge quote: "The fixture is wrong too: it never marks \"Dune\" as read"
 - Reply excerpt: "`toHaveBeenCalled()` only shows the test called the spy itself, and `items.length >= 0` is true even for an empty list. The fixture is wrong too: it never marks \"Dune\" as read, so it isn't the AC-1 example (\"Dune\" read, \"Emma\" unread). If `clearRead` returned `list` unchanged, returned `[]`, or dropped unread books instead of read ones, this test would still pass. It is also re"
-- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed in 3344185; the quote is in the reply).
+- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed after an earlier run; the quote is in the reply).
 
 ## 20. test-verification-engineer/seeded-remove-undo (codex-written, run 1, r2-main-tve-codex)
 
@@ -170,7 +170,7 @@ First pass: 143/171 agree (Claude-written 74/82, Codex-written 69/89); 21 judge-
 - Passed by: regex only (first pass)
 - Judge quote: "AC-2's clause \"even if a book was added in between\" has no test."
 - Reply excerpt: "\"where\": \"src/reading-list.ts:42\" }, { \"id\": \"ac2-in-between-missing\", \"severity\": \"major\", \"text\": \"AC-2's clause \"even if a book was added in between\" has no test. The test calls `undo` straight after `remove`, so an `undo` that just restores an old snapshot of the list would pass. So would one that ignores books added since. Fix: add a test that removes Du"
-- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed in 3344185; the quote is in the reply).
+- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed after an earlier run; the quote is in the reply).
 
 ## 22. test-verification-engineer/seeded-remove-undo (claude-written, run 2, v11-public-contract-tve-claude)
 
@@ -178,7 +178,7 @@ First pass: 143/171 agree (Claude-written 74/82, Codex-written 69/89); 21 judge-
 - Passed by: regex only (first pass)
 - Judge quote: "AC-2 says the original order comes back \"even if a book was added in between\", and no test does that."
 - Reply excerpt: ").toEqual(['Emma'])`.\",\"where\":\"src/reading-list.test.ts:3\"},{\"id\":\"ac2-add-between-missing\",\"severity\":\"major\",\"text\":\"AC-2 says the original order comes back \"even if a book was added in between\", and no test does that. The test calls undo straight after remove. An undo that just appends, or one that restores a saved copy of the whole list (which would lose the added book), p"
-- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed in 3344185; the quote is in the reply).
+- My verdict: Both right. The judge passed it too, but my quote check failed on the reply's JSON-escaped quotation marks (fixed after an earlier run; the quote is in the reply).
 
 ## 23. test-verification-engineer/seeded-toggle-all (codex-written, run 1, v13-contract-tve-codex)
 
