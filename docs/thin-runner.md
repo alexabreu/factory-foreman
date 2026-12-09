@@ -325,7 +325,7 @@ authors the PRs, the person can approve them on GitHub.
 | --- | --- |
 | Publishing snapshots and deltas | Writes issue artifacts and the issue body |
 | Opening PRs | Opens slice and feature PRs, so the person can approve them on GitHub |
-| Merging slices | Merges a slice after the person's Allow (D67), or a teammate's approval on GitHub, at the head it checked (D68) |
+| Merging slices (later) | Merges an approved slice once the recorded approval matches the slice's patch id; in M1 the person merges on GitHub |
 
 **No App key on a laptop.** The prototype kept `app.pem` in `~/.config/factory-foreman` and signed locally. That's
 gone: the key exists only as a GitHub environment secret in the publisher repo (D62), and the CLI dispatches the
