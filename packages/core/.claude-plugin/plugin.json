@@ -1,0 +1,20 @@
+{
+  "name": "factory-foreman",
+  "version": "0.1.0-alpha.0",
+  "description": "Checkpoints for agent-built features on GitHub issues: approve with Claude Code's own Allow",
+  "author": {
+    "name": "Alex Abreu"
+  },
+  "repository": "https://github.com/alexabreu/factory-foreman",
+  "license": "UNLICENSED",
+  "skills": "./apm/.apm/skills/",
+  "agents": [
+    "./apm/.apm/agents/code-reviewer.agent.md",
+    "./apm/.apm/agents/principal-engineer.agent.md",
+    "./apm/.apm/agents/product-engineer.agent.md",
+    "./apm/.apm/agents/software-architect.agent.md",
+    "./apm/.apm/agents/test-verification-engineer.agent.md",
+    "./apm/.apm/agents/ux-designer.agent.md"
+  ],
+  "hooks": "./hooks/claude.json"
+}

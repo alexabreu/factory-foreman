@@ -1,0 +1,15 @@
+{
+  "description": "factory-foreman: ask the person before approving or merging, capture decisions, check setup at session start",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/doctor.mjs\"", "timeout": 10 } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/approve-guard.mjs\"", "timeout": 90 } ] },
+      { "matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/approve-guard.mjs\"" } ] }
+    ],
+    "PreCompact": [ { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/capture-hook.mjs\"" } ] } ],
+    "SessionEnd": [ { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/capture-hook.mjs\"" } ] } ],
+    "Stop": [ { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/apm/guard/capture-hook.mjs\"" } ] } ]
+  }
+}

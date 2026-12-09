@@ -49,12 +49,14 @@ const plain = (command, lex) => {
 const PLAIN = 'To be asked about it in the chat, run it as one plain command: `factory-foreman approve …` (or slice merge, or slice tests --replace), with nothing before it and no chains, pipes, redirects, variables or comments.'
 const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so approvals, merges and test replacements are refused here. Switch to default mode, or run it in your own terminal.`
 
-// The CLI the hook runs: the person's choice (FACTORY_FOREMAN_CLI) or the one on
+// The CLI the hook runs: the plugin's own (shipped beside this hook), else, for
+// an APM install, the person's choice (FACTORY_FOREMAN_CLI) or the one on
 // Claude Code's own PATH. Never one in the repo, which the agent could have
 // replaced, since the hook runs outside the agent's sandbox.
 function findCli() {
   const runnable = (f) => { try { accessSync(f, constants.X_OK); return true } catch { return false } }
-  const candidates = [ process.env.FACTORY_FOREMAN_CLI, ...(process.env.PATH ?? '').split(delimiter).filter((d) => d.startsWith('/')).map((d) => join(d, 'factory-foreman')) ]
+  const plugin = process.env.CLAUDE_PLUGIN_ROOT ? join(process.env.CLAUDE_PLUGIN_ROOT, 'bin', 'factory-foreman') : null
+  const candidates = [ plugin, process.env.FACTORY_FOREMAN_CLI, ...(process.env.PATH ?? '').split(delimiter).filter((d) => d.startsWith('/')).map((d) => join(d, 'factory-foreman')) ]
   return candidates.find((f) => f && runnable(f)) ?? null
 }
 // Claude Code's environment, without what makes Node load other code.
@@ -72,7 +74,7 @@ function askAgain(payload, nonce) {
 function chatAsk(payload, args) {
   if (!/^[\w-]{1,128}$/.test(payload.tool_use_id)) return { refuse: 'The tool call id looks wrong, so the approval can\'t be tied to it.' }
   const cli = findCli()
-  if (!cli) return { refuse: 'The approve hook can\'t find factory-foreman on Claude Code\'s PATH (or FACTORY_FOREMAN_CLI), so it can\'t ask you about this.' }
+  if (!cli) return { refuse: 'The approve hook can\'t find factory-foreman (the plugin\'s own, FACTORY_FOREMAN_CLI or Claude Code\'s PATH), so it can\'t ask you about this.' }
   // The CLI describes what would happen and writes the ticket. It reads GitHub, so allow time.
   const run = spawnSync(cli, [ ...args, '--ask-ticket', payload.tool_use_id ], { cwd: payload.cwd, env: cleanEnv({ FACTORY_FOREMAN_ASK_SESSION: String(payload.session_id ?? '') }), encoding: 'utf8', timeout: 60_000, shell: false })
   if (run.status !== 0) return { refuse: String(run.stderr || run.stdout || run.error?.message || `it exited with code ${run.status}`).trim().replace(/^Refused: /, '').split('\n').slice(0, 12).join('\n') }

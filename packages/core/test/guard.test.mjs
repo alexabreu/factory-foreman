@@ -220,13 +220,10 @@ test('the guard stays small and dependency-free', () => {
   assert.ok([ ...ask.matchAll(/^import .* from '([^']+)'/gm) ].every((m) => m[1].startsWith('node:')))
 })
 
-test('the hook config wires the guard and capture for every harness APM deploys to', () => {
+test('the APM package deploys personas and skills, not hooks: the plugin is their one home', () => {
   const root = new URL('../apm/', import.meta.url)
-  const hooks = JSON.parse(readFileSync(new URL('.apm/hooks/claude.json', root), 'utf8')).hooks
-  assert.equal(hooks.PreToolUse[0].matcher, 'Bash')
-  assert.match(hooks.PreToolUse[0].hooks[0].command, /guard\/approve-guard\.mjs/)
-  for (const event of [ 'PreCompact', 'SessionEnd', 'Stop' ]) assert.match(hooks[event][0].hooks[0].command, /guard\/capture-hook\.mjs/)
-  for (const script of [ 'guard/approve-guard.mjs', 'guard/capture-hook.mjs' ]) assert.ok(existsSync(new URL(script, root)), script)
+  assert.ok(!existsSync(new URL('.apm/hooks', root)))
+  for (const script of [ 'guard/approve-guard.mjs', 'guard/capture-hook.mjs', 'guard/doctor.mjs' ]) assert.ok(existsSync(new URL(script, root)), script)
   assert.match(readFileSync(new URL('apm.yml', root), 'utf8'), /- claude\n\s+- codex\n\s+- copilot/)
 })
 

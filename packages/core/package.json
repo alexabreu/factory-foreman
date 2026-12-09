@@ -9,6 +9,9 @@
   "files": [
     "src",
     "apm",
+    "bin",
+    "hooks",
+    ".claude-plugin",
     "factory-foreman.config.schema.json",
     "README.md"
   ],
