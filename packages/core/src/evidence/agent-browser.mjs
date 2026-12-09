@@ -34,7 +34,7 @@ export const agentBrowserEvidence = {
     try {
       for (const [ side, sha ] of [ [ 'base', base ], [ 'head', head ] ]) {
         const dir = join(work, side === 'base' ? 'a' : 'b')
-        await exportAt(ctx, { sha, into: dir, top })
+        await exportAt(ctx, { sha, into: dir, top, packages: config.exportPackages })
         if (side === 'base') {
           try {
             atBase = await replay(ctx, { scripts, preview: config.preview, cwd: dir, shots: { dir: out, prefix: 'base' } })

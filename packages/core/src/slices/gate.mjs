@@ -15,7 +15,8 @@
 //
 // Each side is checked out into a fresh temporary folder outside the repo
 // with a temporary index (only reading .git, so it works where .git is
-// read-only), with the repo's installed node_modules linked in.
+// read-only), with the repo's installed node_modules linked in (or cloned:
+// exportPackages).
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, normalize, posix, relative } from 'node:path'
@@ -277,8 +278,24 @@ function walk(dir, root = dir, out = []) {
   return out
 }
 
+// The installed packages in an export: linked by default. A repo whose dev
+// server serves only files under its root (Vite's server.fs.allow, say) sets
+// exportPackages: "clone", so they're cloned in instead (copy-on-write on APFS,
+// btrfs and XFS; on macOS a filesystem that can't clone gets a full copy).
+async function installedPackages(ctx, from, to, mode) {
+  if (mode !== 'clone') return symlinkSync(from, to, 'dir')
+  const clone = process.platform === 'darwin' ? [ 'cp', '-cR', from, to ] : [ 'cp', '-R', '--reflink=always', from, to ]
+  const r = await ctx.exec(clone, { timeout: 10 * 60_000 })
+  if (r.code !== 0) {
+    rmSync(to, { recursive: true, force: true })
+    throw new Refusal(`Cloning ${from} into the export failed (exportPackages is "clone"): ${String(r.stderr || r.stdout).trim().split('\n').at(-1)}. Clone needs a filesystem that can (APFS, btrfs, XFS); set exportPackages to "link" otherwise.`)
+  }
+  // Caches keyed to the checkout's paths; the dev server rebuilds them.
+  for (const cache of [ '.vite', '.cache' ]) rmSync(join(to, cache), { recursive: true, force: true })
+}
+
 // The repo's tree at a commit, with the frozen tests and installed packages.
-export async function exportAt(ctx, { sha, into, top, tests = [], testsCommit = null, cwd = '.' }) {
+export async function exportAt(ctx, { sha, into, top, tests = [], testsCommit = null, cwd = '.', packages = 'link' }) {
   mkdirSync(into, { recursive: true })
   const index = join(dirname(into), `index-${Date.now()}-${Math.random().toString(16).slice(2)}`)
   const env = { ...ctx.env, GIT_INDEX_FILE: index }
@@ -293,7 +310,7 @@ export async function exportAt(ctx, { sha, into, top, tests = [], testsCommit = 
   }
   for (const rel of new Set([ '.', cwd ])) {
     const modules = join(top, rel, 'node_modules')
-    if (existsSync(modules) && existsSync(join(into, rel)) && !existsSync(join(into, rel, 'node_modules'))) symlinkSync(modules, join(into, rel, 'node_modules'), 'dir')
+    if (existsSync(modules) && existsSync(join(into, rel)) && !existsSync(join(into, rel, 'node_modules'))) await installedPackages(ctx, modules, join(into, rel, 'node_modules'), packages)
   }
   if (!existsSync(join(into, cwd))) throw new Refusal(`tests.ac.cwd (${cwd}) isn't in the tree at ${sha.slice(0, 12)}.`)
 }
@@ -340,7 +357,7 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
   try {
     for (const [ side, sha ] of baseOnly ? [ [ 'base', base ] ] : [ [ 'base', base ], [ 'head', head ] ]) {
       const dir = join(work, side === 'base' ? 'a' : 'b')
-      await exportAt(ctx, { sha, into: dir, top, tests, testsCommit, cwd: config.tests.ac.cwd ?? '.' })
+      await exportAt(ctx, { sha, into: dir, top, tests, testsCommit, cwd: config.tests.ac.cwd ?? '.', packages: config.exportPackages })
       if (side === 'head') {
         const run = await runTests(ctx, { dir, config, tests, providers: recording })
         // Providers that recorded the head run collect from its checkout before it goes.
