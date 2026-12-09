@@ -31,7 +31,7 @@ export async function calibrate({ files, cases, judge, model, decoysOnly = false
     const report = JSON.parse(readFileSync(file, 'utf8'))
     for (const [ id, c ] of Object.entries(report.cases)) {
       for (const run of c.runs) {
-        if (run.error || run.output === undefined || run.steps) continue
+        if (run.error || run.output === undefined) continue
         const key = `${report.persona}/${id}`
         if (!byCase.has(key)) byCase.set(key, [])
         byCase.get(key).push({ engine: report.harness, label: report.label, k: run.k, text: reply(run.output).stdout, results: run.results })

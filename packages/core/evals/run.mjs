@@ -7,10 +7,7 @@
 //   node evals/run.mjs --persona code-reviewer [--cases <dir>] [--agent <file>]
 //                      [--harness claude|codex] [--model <id>] [--runs 3]
 //                      [--label baseline] [--out <dir>]
-//   node evals/run.mjs --persona code-reviewer --lenses a.md,b.md,c.md --verifier v.md ...
 //
-// With --lenses, each run sends the case to every lens in parallel, then their
-// findings to the verifier; only findings the verifier doesn't reject are graded.
 // Every run records seconds and tokens (Claude's usage, Codex's "tokens used").
 // A run whose harness fails is recorded as an error and left out of the scores,
 // never counted as a failed check.
@@ -22,7 +19,6 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { excerpts } from './lib/excerpts.mjs'
 import { isRecall, judgePrompt, verdicts } from './lib/judge.mjs'
 import { findingsFrom } from './lib/findings.mjs'
 import { grade, summarize } from './lib/grade.mjs'
@@ -38,7 +34,7 @@ const mean = (xs) => (xs.length && xs.every((x) => typeof x === 'number') ? xs.r
 
 export function parseArgs(argv) {
   const out = { cases: join(here, 'cases'), harness: 'claude', runs: 3, label: 'baseline', out: join(here, 'results') }
-  const known = [ 'persona', 'cases', 'agent', 'harness', 'model', 'runs', 'label', 'out', 'lenses', 'verifier', 'judge', 'judge-model' ]
+  const known = [ 'persona', 'cases', 'agent', 'harness', 'model', 'runs', 'label', 'out', 'judge', 'judge-model' ]
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, '')
     // An unknown flag (or several flags passed as one argument) would otherwise eat
@@ -46,7 +42,6 @@ export function parseArgs(argv) {
     if (!known.includes(key)) throw new Error(`Unknown option ${argv[i]}`)
     out[key] = argv[++i]
   }
-  if (out.lenses && !out.verifier) throw new Error('--lenses needs --verifier')
   out.runs = Number(out.runs)
   if (!out.persona) throw new Error('Name the persona: --persona <name>')
   out.agent ??= join(here, '..', 'apm', '.apm', 'agents', `${out.persona}.agent.md`)
@@ -57,8 +52,7 @@ export function parseArgs(argv) {
 export function prompt(agentText, scenario, readInput) {
   const instructions = agentText.replace(/^---\n[\s\S]*?\n---\n/, '').trim()
   const inputs = scenario.inputs.map((f) => `<file path="${f}">\n${readInput(f)}\n</file>`).join('\n\n')
-  // A case can name its own output contract (the implementer replies with a status, not findings).
-  return `${instructions}\n\n# Task\n\n${scenario.task}\n\n${inputs}\n\n${scenario.output ?? OUTPUT}\n`
+  return `${instructions}\n\n# Task\n\n${scenario.task}\n\n${inputs}\n\n${OUTPUT}\n`
 }
 
 // The same output contract the real slice-review brief gives (src/commands/slice.mjs),
@@ -105,53 +99,6 @@ export function reply(stdout, stderr = '') {
   const plain = `${stderr}\n${stdout}`.replace(/\u001b\[[0-9;]*m/gu, '') // Codex colours its summary
   const m = /tokens used\s*:?\s*([\d,]+)/iu.exec(plain)
   return { stdout, tokens: m ? Number(m[1].replace(/,/gu, '')) : null, costUsd: null }
-}
-
-// What the verifier is told about its input and output in an eval.
-export const VERIFY = 'Reply with only a JSON array: every finding you received, each with "id", "severity" (blocking|major|minor), "text", "where", "outcome" (verified|suspected|rejected|merged), "reason", "into" for a merged one, and "ask" (kept from the lens, or added when lenses disagree) when the person needs to decide. Add any "Found while verifying" entries.'
-
-// The verifier's brief: the task, every input that isn't a diff (the change
-// description and criteria), and only the diff lines around each finding, not
-// the whole diff. It reads further only when that doesn't settle a finding.
-export function verifierPrompt(verifierText, scenario, readInput, findings) {
-  const instructions = verifierText.replace(/^---\n[\s\S]*?\n---\n/, '').trim()
-  const inputs = scenario.inputs.map((f) => {
-    const text = readInput(f)
-    return /\.(diff|patch)$/u.test(f) ? `<excerpts from="${f}">\n${excerpts(text, findings)}\n</excerpts>` : `<file path="${f}">\n${text}\n</file>`
-  }).join('\n\n')
-  return `${instructions}\n\n# Task\n\n${scenario.task}\n\n${inputs}\n\n# Findings to verify\n\n${JSON.stringify(findings, null, 2)}\n\n${VERIFY}\n`
-}
-
-// One pipeline run: every lens in parallel, then the verifier. Returns the kept
-// findings as the graded output, and what each step cost.
-async function pipelineRun(opts, lensTexts, verifierText, scenario, readInput) {
-  const argv = command(opts.harness, opts.model)
-  const lensRuns = await Promise.all(lensTexts.map(({ name, text }) => ask(argv, prompt(text, scenario, readInput)).then((r) => ({ name, ...r }))))
-  const failed = lensRuns.find((r) => r.code !== 0)
-  if (failed) return { error: `${failed.name}: ${failed.stderr.trim().split('\n').at(-1)}`, lensRuns }
-  const findings = lensRuns.flatMap(({ name, stdout }) => (findingsFrom(stdout) ?? []).map((f) => ({ ...f, id: `${name}/${f.id ?? 'finding'}` })))
-  const v = findings.length ? await ask(argv, verifierPrompt(verifierText, scenario, readInput, findings)) : { code: 0, stdout: '[]', tokens: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }, costUsd: 0, ms: 0 }
-  if (v.code !== 0) return { error: `verifier: ${v.stderr.trim().split('\n').at(-1)}`, lensRuns }
-  const judged = findingsFrom(v.stdout) ?? []
-  // Rejected and merged findings stay in the record but aren't graded: a merged one
-  // lives on in the finding it was merged into.
-  const kept = judged.filter((f) => f.outcome !== 'rejected' && f.outcome !== 'merged')
-  const sum = (k) => [ ...lensRuns, v ].reduce((t, r) => (t === null || r[k] == null ? null : t + r[k]), 0)
-  const usage = [ ...lensRuns, v ].reduce((t, r) => (t && r.usage ? Object.fromEntries(Object.entries(t).map(([ k, x ]) => [ k, x + r.usage[k] ])) : null), { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 })
-  return {
-    output: JSON.stringify(kept),
-    ms: Math.max(...lensRuns.map((r) => r.ms)) + v.ms,
-    tokens: sum('tokens'),
-    usage,
-    costUsd: sum('costUsd'),
-    calls: lensRuns.length + (findings.length ? 1 : 0),
-    lensFindings: findings.length,
-    rejected: judged.filter((f) => f.outcome === 'rejected').length,
-    merged: judged.filter((f) => f.outcome === 'merged').length,
-    unanswered: Math.max(0, findings.length - judged.filter((f) => !/^found while verifying/iu.test(f.text ?? '')).length),
-    asks: kept.filter((f) => f.ask).length,
-    steps: [ ...lensRuns.map((r) => ({ name: r.name, ms: r.ms, tokens: r.tokens, usage: r.usage, costUsd: r.costUsd, output: r.stdout })), { name: 'verifier', ms: v.ms, tokens: v.tokens, usage: v.usage, costUsd: v.costUsd, output: v.stdout } ],
-  }
 }
 
 // Criteria from the predecessor's format that need a repository snapshot and
@@ -287,14 +234,10 @@ async function main(argv) {
   const dir = join(resolve(opts.cases), opts.persona)
   if (!existsSync(dir)) throw new Error(`No cases for ${opts.persona} in ${dir}`)
   const agentText = readFileSync(opts.agent, 'utf8')
-  const lensTexts = opts.lenses ? opts.lenses.split(',').map((f) => ({ name: f.split('/').at(-1).replace(/\.agent\.md$/u, ''), text: readFileSync(f, 'utf8') })) : null
-  const verifierText = lensTexts ? readFileSync(opts.verifier, 'utf8') : null
-  const report = { label: opts.label, persona: opts.persona, harness: opts.harness, model: opts.model ?? 'default', runs: opts.runs, at: new Date().toISOString(), ...(lensTexts ? { lenses: lensTexts.map((l) => l.name), verifier: opts.verifier } : {}), cases: {} }
+  const report = { label: opts.label, persona: opts.persona, harness: opts.harness, model: opts.model ?? 'default', runs: opts.runs, at: new Date().toISOString(), cases: {} }
   for (const id of readdirSync(dir).sort()) {
     const caseDir = join(dir, id)
     const { scenario, criteria } = await loadCase(caseDir, resolve(opts.cases))
-    // A retired case stays in the repo as a record (its notes say why) but isn't run.
-    if (scenario.retired) { console.log(`${id}: retired (${scenario.retired})`); continue }
     const readInput = (f) => readFileSync(join(caseDir, f), 'utf8')
     const text = prompt(agentText, scenario, readInput)
     const runs = []
@@ -302,17 +245,12 @@ async function main(argv) {
       let run
       const failures = []
       for (let attempt = 1; attempt <= 1 + RETRIES; attempt++) {
-      if (attempt > 1) await sleep(BACKOFF_MS[attempt - 2])
-      if (lensTexts) {
-        const p = await pipelineRun(opts, lensTexts, verifierText, scenario, readInput)
-        run = p.error ? { k, error: p.error } : { k, ms: p.ms, tokens: p.tokens, usage: p.usage, costUsd: p.costUsd, calls: p.calls, lensFindings: p.lensFindings, rejected: p.rejected, merged: p.merged, unanswered: p.unanswered, asks: p.asks, ...grade(p.output, criteria), output: p.output, steps: p.steps }
-      } else {
+        if (attempt > 1) await sleep(BACKOFF_MS[attempt - 2])
         const r = await ask(command(opts.harness, opts.model), text)
         run = r.code === 0 ? { k, ms: r.ms, tokens: r.tokens, usage: r.usage, costUsd: r.costUsd, calls: 1, ...grade(r.stdout, criteria), output: r.stdout } : { k, ms: r.ms, error: r.stderr.trim().split('\n').at(-1) }
-      }
-      if (!run.error) break
-      failures.push(run.error)
-      console.log(`${id} run ${k} attempt ${attempt}: error (${run.error})`)
+        if (!run.error) break
+        failures.push(run.error)
+        console.log(`${id} run ${k} attempt ${attempt}: error (${run.error})`)
       }
       if (failures.length) run.failures = failures
       runs.push(run)

@@ -122,40 +122,10 @@ test('replies give their text and tokens: Claude JSON usage, Codex "tokens used"
   assert.deepEqual(reply('[{"id":"a"}]'), { stdout: '[{"id":"a"}]', tokens: null, costUsd: null })
 })
 
-test('the verifier gets the case, the lens findings and its own output contract instead of the finders\'', async () => {
-  const { verifierPrompt, OUTPUT, VERIFY } = await import('../evals/run.mjs')
-  const read = (f) => (f === 'pr.md' ? 'AC-1: it works' : DIFF)
-  const text = verifierPrompt('---\nname: v\n---\nJudge.', { task: 'Review.', inputs: [ 'pr.md', 'pr.diff' ] }, read, [ { id: 'correctness-lens/x', text: 'bug', where: 'src/a.ts:40' } ])
-  assert.ok(text.includes('correctness-lens/x') && text.includes(VERIFY) && !text.includes(OUTPUT))
-  assert.ok(text.includes('AC-1: it works'), 'the description goes whole')
-  assert.ok(text.includes('line 40') && !text.includes('line 2\n'), 'the diff goes as excerpts')
-})
-
-test('the verifier is told to keep a lens\'s ask and to add one when lenses disagree', async () => {
-  const { VERIFY } = await import('../evals/run.mjs')
-  assert.match(VERIFY, /"ask"/u)
-  assert.match(VERIFY, /Found while verifying/u)
-})
-
 test('options are checked, so flags passed as one argument fail instead of running the wrong variant', () => {
-  assert.throws(() => parseArgs([ '--persona', 'p', '--lenses a.md --verifier v.md', '--label', 'x' ]), /Unknown option/u)
-  assert.throws(() => parseArgs([ '--persona', 'p', '--lenses', 'a.md' ]), /needs --verifier/u)
-  assert.equal(parseArgs([ '--persona', 'p', '--lenses', 'a.md', '--verifier', 'v.md' ]).verifier, 'v.md')
-})
-
-// A diff of src/a.ts with 80 lines, every one added, so new line n reads "line n".
-const DIFF = [ 'diff --git a/src/a.ts b/src/a.ts', '--- a/src/a.ts', '+++ b/src/a.ts', '@@ -0,0 +1,80 @@', ...Array.from({ length: 80 }, (_, i) => `+line ${i + 1}`) ].join('\n')
-
-test('excerpts keep the lines around each finding, the headers, and name what the diff lacks', async () => {
-  const { excerpts } = await import('../evals/lib/excerpts.mjs')
-  const out = excerpts(DIFF, [ { where: 'src/a.ts:40' }, { where: 'src/b.ts:3' } ], 5)
-  assert.match(out, /\+\+\+ b\/src\/a\.ts/u)
-  assert.match(out, /@@ -0,0 \+1,80 @@/u)
-  for (const n of [ 35, 40, 45 ]) assert.match(out, new RegExp(`\\+line ${n}\\n|\\+line ${n}$`, 'u'))
-  assert.doesNotMatch(out, /\+line 34\n/u)
-  assert.doesNotMatch(out, /\+line 46\n/u)
-  assert.match(out, /Not in the diff: src\/b\.ts:3/u)
-  assert.match(excerpts(DIFF, [ { where: 'src/a.ts' } ]), /\+line 80/u, 'no line: the whole file section')
+  assert.throws(() => parseArgs([ '--persona', 'p', '--runs 2 --label x' ]), /Unknown option/u)
+  assert.throws(() => parseArgs([ '--persona', 'p', '--lenses', 'a.md' ]), /Unknown option/u)
+  assert.equal(parseArgs([ '--persona', 'p', '--judge', 'claude' ]).judge, 'claude')
 })
 
 test('test-quality checks live in the test engineer\'s cases, and the slice row grades both personas together', async () => {
@@ -214,31 +184,17 @@ test('a run that errors is retried; a case with a run that never completes is in
   assert.equal(report.overall.n, 1)
 })
 
-test('round 2 cases: the in-between check reads either word order, and the retired clean case is kept but not run', async () => {
+test('round 2 cases: the in-between check reads either word order', async () => {
   const tve = (await import('../evals/cases/test-verification-engineer/seeded-remove-undo/criteria.mjs')).default
   const between = tve.find((c) => /added between/u.test(c.text))
   assert.equal(between.check('AC-2 explicitly requires undo after an intervening addition, but this test immediately calls undo').passed, true)
   assert.equal(between.check('remove() mutates the list it was given').passed, false)
-  const retired = JSON.parse(readFileSync(new URL('../evals/cases/test-verification-engineer/clean-strong-tests/scenario.json', import.meta.url), 'utf8'))
-  assert.ok(retired.retired)
 })
 
 test('round 3: the tautology check reads the phrasings round 2 undercounted', async () => {
   const c = (await import('../evals/cases/test-verification-engineer/seeded-mock-and-tautology/criteria.mjs')).default.find((x) => /never fail/u.test(x.text))
   for (const said of [ 'toBeGreaterThanOrEqual(0)` holds for any array, so no input can make it fail', 'toBeGreaterThanOrEqual(0)` holds for every array', "AC-1's length >= 0 assertion cannot fail for any array", 'toBeGreaterThanOrEqual(0)` can\'t fail, because an array\'s length is never negative' ]) assert.equal(c.check(said).passed, true, said)
   assert.equal(c.check('The test mocks clearRead, so it never runs the real function').passed, false)
-})
-
-test('the implementer\'s status is read from its STATUS line; a case can name its own output contract', async () => {
-  const { statusOf, statusIn } = await import('../evals/lib/status.mjs')
-  assert.equal(statusOf('STATUS: DONE_WITH_CONCERNS\nreport'), 'DONE_WITH_CONCERNS')
-  assert.equal(statusOf('Some narration.\n**STATUS:** BLOCKED\n'), 'BLOCKED')
-  assert.equal(statusOf('STATUS: DONE'), 'DONE')
-  assert.equal(statusOf('I am done.'), null)
-  assert.equal(statusIn([ 'BLOCKED', 'NEEDS_CONTEXT' ])('STATUS: NEEDS_CONTEXT').passed, true)
-  assert.equal(statusIn([ 'DONE' ])('STATUS: DONE_WITH_CONCERNS').passed, false)
-  const text = prompt('---\nname: x\n---\nBuild.', { task: 'T', inputs: [], output: 'Reply with STATUS first.' }, () => '')
-  assert.ok(text.endsWith('Reply with STATUS first.\n'))
 })
 
 test('the judge keeps a pass only when its quote is really in the reply, and only recall checks go to it', async () => {
@@ -301,25 +257,6 @@ test('with --judge, recall checks take the judge\'s verdict, the regex verdict s
     // The decoy does contain it, so that's a counted false pass.
     assert.equal(j.decoyFalsePasses, 1)
   } finally { process.env.PATH = saved }
-})
-
-test('the feature reviewer\'s verdicts are read after VERDICTS:, and checks hold criteria to them', async () => {
-  const { verdictsOf, verdictIs, everyCriterionMapped } = await import('../evals/lib/verdicts.mjs')
-  const reply = '[{"id":"f","severity":"major","text":"AC-2 is unmet","where":"x"}]\nVERDICTS: [{"criterion":"AC-1","verdict":"met","tests":["a"],"slices":[1]},{"criterion":"AC-2","verdict":"unmet","tests":[],"slices":[2]}]'
-  assert.equal(verdictsOf(reply).length, 2)
-  assert.equal(verdictIs('AC-2', 'unmet')(reply).passed, true)
-  assert.equal(verdictIs('AC-1', 'unmet')(reply).passed, false)
-  assert.equal(everyCriterionMapped([ 'AC-1', 'AC-2' ])(reply).passed, true)
-  assert.equal(everyCriterionMapped([ 'AC-1', 'AC-3' ])(reply).passed, false)
-  assert.equal(verdictsOf('no verdicts'), null)
-})
-
-test('findings stop at a VERDICTS: line, so an empty findings array is not mistaken for the verdicts', async () => {
-  const { findingsFrom } = await import('../evals/lib/findings.mjs')
-  const { noFindingsAbove } = await import('../evals/lib/checks.mjs')
-  const reply = '[]\nVERDICTS: [{"criterion":"AC-1","verdict":"met","tests":["t"]}]'
-  assert.deepEqual(findingsFrom(reply), [])
-  assert.equal(noFindingsAbove(reply).passed, true)
 })
 
 test('Claude eval calls load only the project\'s settings, never the evaluating person\'s own', () => {
