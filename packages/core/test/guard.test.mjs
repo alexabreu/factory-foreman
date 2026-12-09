@@ -270,7 +270,10 @@ test('in a Claude Code chat, approve and slice merge ask the person instead of r
     // Modes that wouldn't ask, chained commands, Codex, and hand-made tickets are refused.
     assert.match(claude('factory-foreman approve design v2', { permission_mode: 'bypassPermissions' }).stderr, /In bypassPermissions mode Claude Code wouldn't ask you/)
     assert.match(claude('factory-foreman approve design v2', { permission_mode: 'dontAsk' }).stderr, /dontAsk/)
-    assert.match(claude('factory-foreman approve design v2', { permission_mode: 'auto' }).stderr, /In auto mode Claude Code wouldn't ask you/)
+    // Auto mode sends a hook's "ask" to the person, not the classifier, so it asks there too (D67).
+    const auto = JSON.parse(claude('factory-foreman approve design v2', { permission_mode: 'auto' }).stdout).hookSpecificOutput
+    assert.equal(auto.permissionDecision, 'ask')
+    assert.match(auto.updatedInput.command, new RegExp(`^FACTORY_FOREMAN_ASK=${'a'.repeat(32)} `))
     assert.match(claude('factory-foreman approve design v2 && echo hi').stderr, /one plain command/)
     assert.match(claude('factory-foreman approve design v2 # ok').stderr, /one plain command/)
     // The agent's text never picks what runs: no env prefixes, runner options or variables.
@@ -295,6 +298,10 @@ test('in a Claude Code chat, approve and slice merge ask the person instead of r
     assert.equal(again.updatedInput, undefined)
     assert.match(claude(`FACTORY_FOREMAN_ASK=${'b'.repeat(32)} factory-foreman approve design v2; gh pr merge 5`).stderr, /one plain command/)
     assert.match(claude(`FACTORY_FOREMAN_ASK=${'b'.repeat(32)} factory-foreman approve design v2`, { permission_mode: 'bypassPermissions' }).stderr, /wouldn't ask you/)
+    assert.match(claude(`FACTORY_FOREMAN_ASK=${'b'.repeat(32)} factory-foreman approve design v2`, { permission_mode: 'dontAsk' }).stderr, /wouldn't ask you/)
+    const autoAgain = JSON.parse(claude(`FACTORY_FOREMAN_ASK=${'b'.repeat(32)} factory-foreman approve design v2`, { permission_mode: 'auto' }).stdout).hookSpecificOutput
+    assert.equal(autoAgain.permissionDecision, 'ask')
+    assert.equal(autoAgain.updatedInput, undefined)
     // Ordinary commands are untouched; without Claude Code's own marker it's not taken for Claude Code.
     assert.equal(claude('ls'), null)
     delete process.env.CLAUDE_PROJECT_DIR
@@ -306,32 +313,17 @@ test('in a Claude Code chat, approve and slice merge ask the person instead of r
   }
 })
 
-test('a relayed approval goes through the guard only as one plain command, for a channel the person turned on; their settings are off limits', () => {
+test('approving, merging and replacing tests from an agent\'s shell are refused, a relayed card tap included; the person\'s settings are off limits', () => {
   const home = mkdtempSync(join(tmpdir(), 'ff-home-'))
   const saved = process.env.FACTORY_FOREMAN_USER_DIR
   process.env.FACTORY_FOREMAN_USER_DIR = home
   try {
-    const cmd = 'factory-foreman approve slice 1 --issue 1 --relayed claude-app:card-1 --expect approve:8d6ac3c --as alexabreu'
-    assert.match(decide({ tool_input: { command: cmd } }).stderr, /is for a person/)
-    writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app' ] } }))
-    assert.equal(decide({ tool_input: { command: cmd } }), null)
-    assert.equal(decide({ tool_input: { command: 'factory-foreman slice merge 1 --relayed=claude-app:c --expect=merge:8d6ac3c --as=@alexabreu' } }), null)
-    // Replacing frozen tests: refused from an agent's shell, and relayed only with the opt-in that names it.
-    const swap = 'factory-foreman slice tests 1 --save --replace --relayed claude-app:c --tapped-at 2026-12-09T01:02:49Z --expect replace:8d6ac3c --as alexabreu'
+    // A card tap relayed by another agent is that agent's word, not the person's (D67), whatever their old settings say.
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app' ], relayReplace: [ 'claude-app' ] } }))
+    for (const cmd of [ 'factory-foreman approve slice 1 --issue 1 --relayed claude-app:card-1 --expect approve:8d6ac3c --as alexabreu', 'factory-foreman slice merge 1 --relayed=claude-app:c --expect=merge:8d6ac3c --as=@alexabreu',
+      'factory-foreman slice tests 1 --save --replace --relayed claude-app:c --tapped-at 2026-12-09T01:02:49Z --expect replace:8d6ac3c --as alexabreu' ]) assert.match(decide({ tool_input: { command: cmd } }).stderr, /is for a person/, cmd)
     for (const cmd of [ 'factory-foreman slice tests 1 --save --replace', 'npx factory-foreman slice tests 1 --replace --save', 'node ../ff/packages/core/src/cli.mjs slice tests 1 --save --replace=1' ]) assert.match(decide({ tool_input: { command: cmd } }).stderr, /slice tests --replace is for a person/, cmd)
     assert.equal(decide({ tool_input: { command: 'factory-foreman slice tests 1 --save' } }), null)
-    assert.equal(decide({ tool_input: { command: swap } }).code, 2)
-    writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app' ], relayReplace: [ 'claude-app' ] } }))
-    assert.equal(decide({ tool_input: { command: swap } }), null)
-    for (const bad of [ swap.replace('replace:', 'approve:'), cmd.replace('approve:', 'replace:') ]) assert.equal(decide({ tool_input: { command: bad } }).code, 2, bad)
-    for (const cmd of [ 'factory-foreman relay on claude-app', 'node ../ff/packages/core/src/cli.mjs relay on x', 'npx factory-foreman relay off x' ]) assert.match(decide({ tool_input: { command: cmd } }).stderr, /is for a person in their own terminal/)
-    assert.equal(decide({ tool_input: { command: 'factory-foreman approve shape v1 --issue 190 --relayed claude-app:cmsg_01X --tapped-at 2026-12-09T01:02:49Z --expect approve:9432ea50238c --as alexabreu' } }), null)
-    for (const bad of [
-      `${cmd} && gh pr merge 5`, 'factory-foreman approve slice 1 --relayed claude-app:card-1 --as a',
-      'factory-foreman approve slice 1 --relayed slack:x --expect approve:8d6ac3c --as a', 'factory-foreman approve slice 1 --relayed claude-app:c --expect "$X" --as a',
-      `PATH=/x ${cmd}`, `npx ${cmd}`, 'gh pr merge 5 --relayed claude-app:c --expect merge:8d6ac3c --as a',
-      `${cmd} --relayed slack:y`, 'factory-foreman approve slice 1 -- --relayed claude-app:c --expect approve:8d6ac3c --as a', `${cmd} *`,
-    ]) assert.equal(decide({ tool_input: { command: bad } }).code, 2, bad)
     // The person's own settings and tickets aren't the agent's to write, by any tool.
     assert.equal(decide({ tool_name: 'Write', tool_input: { file_path: join(home, 'config.json'), content: '{}' } }).code, 2)
     assert.equal(decide({ tool_input: { command: 'echo {} > ~/.factory-foreman/config.json' } }).code, 2)
@@ -343,9 +335,6 @@ test('a relayed approval goes through the guard only as one plain command, for a
     // Odd spellings of the same place still count.
     if (process.platform === 'darwin') assert.equal(decide({ tool_name: 'Write', cwd: '/', tool_input: { file_path: join(home, 'CONFIG.json').replace(home, home.toUpperCase()), content: '' } }).code, 2)
     assert.equal(decide({ tool_name: 'Edit', cwd: home, tool_input: { file_path: './config.json', old_string: 'a', new_string: 'b' } }).code, 2)
-    // The guard follows the CLI's rule: a reserved name doesn't count as a channel.
-    writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'chat' ] } }))
-    assert.equal(decide({ tool_input: { command: 'factory-foreman approve slice 1 --relayed chat:c --expect approve:8d6ac3c --as a' } }).code, 2)
   } finally {
     if (saved === undefined) delete process.env.FACTORY_FOREMAN_USER_DIR; else process.env.FACTORY_FOREMAN_USER_DIR = saved
   }

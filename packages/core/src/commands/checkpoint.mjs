@@ -180,7 +180,7 @@ async function post(ctx, { step, file: given, amend: amending }) {
     ...(review ? { review: review.hash } : {}),
     ...(amending ? { amend: true, reason: amending.reason, minor: amending.minor, ...(amending.minor ? { carries: amending.carries } : {}) } : {}),
   }
-  const ask = amending?.minor ? `It's a minor amendment, so it keeps ${amending.carries}'s approval.` : `To approve it, tap Approve on its card (with relayed approvals on), or run \`factory-foreman approve ${step} ${version}\` in a terminal.`
+  const ask = amending?.minor ? `It's a minor amendment, so it keeps ${amending.carries}'s approval.` : `To approve it, run \`factory-foreman approve ${step} ${version}\`: in Claude Code the agent runs it and you tap Allow when asked; elsewhere, in a terminal.`
   const why = amending ? ` Amended because: ${amending.reason.replace(/\s+/g, ' ')}` : ''
   const waiting = leftForPerson.length ? ` Left for the person to keep, edit or drop: ${leftForPerson.map((e) => `"${inert(e.text).replace(/\s+/g, ' ')}"`).join('; ')}.` : ''
   await github.comment(n, recordComment(`**${title(step)} ${version}** posted by @${author} from ${ctx.harness}${diff ? '' : ' (first version)'}.${why} ${ask}${waiting}`, record), 'app')
@@ -205,7 +205,7 @@ async function post(ctx, { step, file: given, amend: amending }) {
   for (const e of leftForPerson) appendLog(dir, { op: 'defer', id: e.id, at: now.toISOString() })
   await updateBody(github, n, (b) => setSection(withDecisionsLine(addChangelogLine(b, bodyLine({ step, version, date, author, diff, amend: amending })), count), 'status', statusLine(states)))
 
-  const next = amending?.minor ? `It keeps ${amending.carries}'s approval.` : `Approve it with a card tap (with relayed approvals on) or from a terminal: factory-foreman approve ${step} ${version}`
+  const next = amending?.minor ? `It keeps ${amending.carries}'s approval.` : `Approve it with factory-foreman approve ${step} ${version} (in Claude Code the agent runs it and you tap Allow; elsewhere, in a terminal)`
   const left = leftForPerson.length ? `\nLeft for the person to keep, edit or drop (this session has no person in it): ${leftForPerson.map((e) => `${e.id} [${e.kind}] ${e.text}`).join('; ')}` : ''
   return { out: `Posted ${title(step)} ${version} on #${n} (artifact version ${posted.version}${amending ? `, ${amending.minor ? 'minor' : 'material'} amendment` : ''}). ${next}${left}`, json: { ...record, leftForPerson: leftForPerson.map((e) => e.id) }, ...(warnings.length ? { err: warnings.join('\n') } : {}) }
 }

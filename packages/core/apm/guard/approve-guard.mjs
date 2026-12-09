@@ -1,6 +1,6 @@
 // PreToolUse guard: an agent's shell may not approve, merge a slice, review or merge a pull request, or post a record; a
 // person does those in their own terminal. Reads the hook payload on stdin and denies (see decide). Zero deps. It stops honest mistakes, not determined ones.
-import { chatDecision, editedPaths, relayedAllowed, touchesOwnSettings } from './approve-ask.mjs'
+import { chatDecision, editedPaths, touchesOwnSettings } from './approve-ask.mjs'
 const SKIP = new Set([ 'env', 'command', 'exec', 'nohup', 'time', 'sudo', 'xargs', 'builtin', 'nice', 'timeout', 'watch', 'stdbuf', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}', '--' ])
 const SHELLS = new Set([ 'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish' ]); const base = (t) => t.split('/').pop()
 const VALUE = new Set([ '--issue', '--draft', '--kind', '--step', '--slice', '--findings', '--reason', '--transcript', '--session', '--event', '-R', '--repo' ])
@@ -65,7 +65,7 @@ export function verdict(command, depth = 0) {
     if (name === 'eval') nested.push(t.slice(1).join(' '))
     const isCli = name === 'factory-foreman' || /^cli\.m?js$/.test(name)
     const [ sub, next ] = isCli ? args(t.slice(1)) : []
-    if (sub === 'approve' || sub === 'relay') return `factory-foreman ${sub} is for a person in their own terminal.`
+    if (sub === 'approve') return `factory-foreman ${sub} is for a person in their own terminal.`
     if (sub === 'slice' && (next === 'merge' || (next === 'tests' && t.some((w) => /^--replace(=|$)/.test(w))))) return `factory-foreman slice ${next === 'merge' ? 'merge' : 'tests --replace'} is for a person in their own terminal.`
     if (name !== 'gh') continue
     const [ group, action, path ] = args(t.slice(1))
@@ -86,7 +86,7 @@ const deny = (why, copilot, code = copilot ? 0 : 2) => ({ code, stderr: code ===
 export function decide(payload) {
   let command = payload?.tool_input?.command ?? payload?.toolInput?.command; const args = payload?.toolArgs
   if (command === undefined && args !== undefined) { try { command = (typeof args === 'string' ? JSON.parse(args) : args)?.command } catch { command = args } }
-  if (editedPaths(payload)) return touchesOwnSettings(payload) ? deny('The person\'s own factory-foreman settings aren\'t yours to write; ask them.', COPILOT(payload)) : null; if (relayedAllowed(command, { lex })) return null; const reason = verdict(command); const chat = chatDecision(payload, command, reason, { lex }) // relayed, or Claude Code asks in the chat
+  if (editedPaths(payload)) return touchesOwnSettings(payload) ? deny('The person\'s own factory-foreman settings aren\'t yours to write; ask them.', COPILOT(payload)) : null; const reason = verdict(command); const chat = chatDecision(payload, command, reason, { lex }) // Claude Code asks the person
   return chat ? (chat.ask ? { code: 0, stdout: JSON.stringify(chat.ask) } : deny(chat.refuse, false)) : reason ? deny(`${reason} Ask the person to run it.`, COPILOT(payload)) : null
 }
 const UNREAD = 'The approve guard couldn\'t read this command, and it may approve or merge. Ask the person to run it.'

@@ -273,7 +273,7 @@ There's no runner process. Four things do the job:
 | --- | --- | --- |
 | `sync` | SessionStart, and UserPromptSubmit rate-limited | Pulls new GitHub comments, reviews and check results since the cursor and gives the agent a "since you last looked" note |
 | `ready` | Stop | A nudge, not a check: reads the readiness result that `slice iterate` (or `publish --check`) cached. When something is ready and the person hasn't been asked about this exact version or head, it asks the agent to put the readiness question, which names the slice's patch id so the answer can be matched. Uses `stop_hook_active` so it never loops, and is idempotent when VS Code reads both `.claude/settings.json` and `.github/hooks/` |
-| `capture` | PreCompact, SessionEnd, Stop; PostToolUse on the harness's question tool; UserPromptSubmit | Decision capture (existing), provenance for the current stage, and **approval events**: written only here, from the question tool's result or a card answer the platform attests. Free text from relayed or peer-session messages is recorded but never counts as an approval |
+| `capture` | PreCompact, SessionEnd, Stop; PostToolUse on the harness's question tool; UserPromptSubmit | Decision capture (existing) and provenance for the current stage. Approval events come from factory-foreman itself, after the harness's own Allow or a terminal y (D67); a teammate's GitHub approval counts too (D44). Free text, card answers and relayed or peer-session messages are recorded but never count as an approval |
 | `guard` | PreToolUse | **Records** edits to tests and to earlier slices' files and asks the agent for a reason. **Denies** only the denials in principle 2: an agent merging (`gh pr merge`, `gh stack merge`), approving a PR (`gh pr review --approve`, the reviews API), writing approval events or the ledger directly, editing hook configuration (`.claude/settings*.json`, `.codex/hooks.json`, `.github/hooks/`, the APM-deployed hook files), and writing the person's own settings (`~/.factory-foreman`, `~/.claude`, `~/.codex`) |
 
 ### The readiness question
@@ -527,7 +527,7 @@ words, formats or ideas, not the tool), **Optional** (a team can plug it in, or 
 
 | Tier | Harness | What works | Known gaps |
 | --- | --- | --- | --- |
-| 1 | Claude Code | Everything: hooks, AskUserQuestion, subagents with tool limits, transcripts with model, effort and tokens | Auto mode blocks agent merges (why the App merges) |
+| 1 | Claude Code | Everything: hooks, AskUserQuestion, subagents with tool limits, transcripts with model, effort and tokens | Auto mode blocks allow-rule merges (why the App merges); a hook's "ask" still reaches the person there (D67) |
 | 2 | Codex CLI | Hooks (Stop continues the turn), subagents, rollout logs with model, effort and tokens | A changed hook is skipped until the person re-trusts it; agents' `tools` limits are dropped, so reviewers aren't read-only; the question UI in default mode is unverified |
 | 3 | Copilot / VS Code | Agents, skills, hooks through APM | Stop continuation and matchers unverified; no provenance fields; the readiness question falls back to chat |
 
@@ -607,11 +607,11 @@ Paths are under `packages/core/` (`src/…` and `apm/…`).
 
 | Module | Why |
 | --- | --- |
-| Chat approval tickets, `approve slice`, the approve-guard's ticket and relay paths | One approval path: a recorded answer in chat or on a card, and the App merges |
+| The approve-guard's relay path (removed 9 Dec) | One approval path: the app's own Allow, through the chat ticket (D67) |
 | Slice restack and retarget | `gh stack` |
 
-Relayed approvals (#11) aren't deleted outright: their record (channel, reference, what was shown, who answered)
-becomes the decision shape in the ledger.
+Relayed approvals (#11) were removed on 9 Dec (D67): a relayed tap reached the agent only as another agent's words.
+Card answers stay in the ledger as decisions, not approvals.
 
 ### Add
 
