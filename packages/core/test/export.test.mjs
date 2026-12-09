@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { exportAt } from '../src/slices/gate.mjs'
+import { exportAt, reportsUnder } from '../src/slices/gate.mjs'
 
 // A repo with one commit and a pnpm-style node_modules: a package reached
 // through a relative link into .pnpm, plus a Vite cache.
@@ -57,4 +57,36 @@ test('exportAt refuses when the clone fails, and leaves no half-made copy', asyn
     await assert.rejects(exportAt(r.ctx, { sha: r.sha, into: r.into, top: r.top, packages: 'clone' }), /Cloning .* failed \(exportPackages is "clone"\): cp: clonefile failed/)
     assert.equal(existsSync(join(r.into, 'node_modules')), false)
   } finally { r.done() }
+})
+
+test('reportsUnder finds reports a glob places under node_modules, and skips node_modules otherwise', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ff-reports-'))
+  try {
+    for (const f of [ 'node_modules/.ff-ac/unit.xml', 'test-results/ac.xml', 'test-results/deep/e2e.xml', 'node_modules/dep/test-results/dep.xml', 'src/x.xml' ]) {
+      mkdirSync(join(root, f, '..'), { recursive: true })
+      writeFileSync(join(root, f), '<testsuite/>')
+    }
+    const rel = (globs) => reportsUnder(root, globs).map((f) => f.slice(root.length + 1)).sort()
+    assert.deepEqual(rel([ 'node_modules/.ff-ac/*.xml' ]), [ 'node_modules/.ff-ac/unit.xml' ])
+    assert.deepEqual(rel([ 'test-results/**/*.xml' ]), [ 'test-results/ac.xml', 'test-results/deep/e2e.xml' ])
+    assert.deepEqual(rel([ '**/*.xml' ]), [ 'src/x.xml', 'test-results/ac.xml', 'test-results/deep/e2e.xml' ])
+    assert.deepEqual(rel([ 'missing/*.xml' ]), [])
+    // Reports are deleted before each run, so a glob can't leave the copy.
+    assert.throws(() => reportsUnder(root, [ '../reports/*.xml' ]), /leaves the repo/)
+    assert.throws(() => reportsUnder(root, [ 'test-results/../../*.xml' ]), /leaves the repo/)
+    assert.throws(() => reportsUnder(root, [ '/tmp/*.xml' ]), /leaves the repo/)
+    // Nor reach a folder linked from outside it (node_modules in link mode).
+    const outside = mkdtempSync(join(tmpdir(), 'ff-reports-out-'))
+    try {
+      mkdirSync(join(outside, '.ff-ac'))
+      writeFileSync(join(outside, '.ff-ac', 'x.xml'), '<testsuite/>')
+      symlinkSync(outside, join(root, 'linked'), 'dir')
+      assert.throws(() => reportsUnder(root, [ 'linked/.ff-ac/*.xml' ]), /linked from outside the test copy/)
+      assert.deepEqual(rel([ '**/*.xml' ]).filter((f) => f.startsWith('linked')), [])
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
