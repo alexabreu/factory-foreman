@@ -19,7 +19,7 @@ test('relay on: a person in their own terminal turns a channel on after y; the f
   assert.equal((await relay(no.ctx, { positionals: [ 'on', 'claude-app' ] })).out, 'Nothing changed.')
   assert.deepEqual(relayChannels(no.ctx.env), [])
   const yes = person(home, 'y')
-  assert.match((await relay(yes.ctx, { positionals: [ 'on', 'claude-app' ] })).out, /^Approvals relayed from claude-app are on\.( Added the rule to .*)?$/)
+  assert.match((await relay(yes.ctx, { positionals: [ 'on', 'claude-app' ] })).out, /^Approvals relayed from claude-app are on\. Added the rule to .*settings\.json\.$/)
   assert.match(yes.asked[0], /tap Approve on a claude-app card, an agent will approve a Shape, a Design or a slice, merge a slice, or replace a slice.s frozen tests before its build, under your GitHub login/)
   assert.match(yes.asked[0], /Nothing checks the tap itself/)
   assert.match(yes.asked[0], /factory-foreman relay off claude-app/)
@@ -35,7 +35,7 @@ test('relay on: a person in their own terminal turns a channel on after y; the f
   writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app' ] } }), { mode: 0o600 })
   assert.deepEqual(relayChannels(again.ctx.env, 'replace'), [])
   const renew = person(home, 'y')
-  assert.match((await relay(renew.ctx, { positionals: [ 'on', 'claude-app' ] })).out, /^Approvals relayed from claude-app are on\.( Added the rule to .*)?$/)
+  assert.equal((await relay(renew.ctx, { positionals: [ 'on', 'claude-app' ] })).out, 'Approvals relayed from claude-app are on.')
   assert.match(renew.asked[0], /replace a slice.s frozen tests/)
   assert.deepEqual(relayChannels(renew.ctx.env, 'replace'), [ 'claude-app' ])
   // Other settings survive, and off removes only that channel.
@@ -71,7 +71,7 @@ test('relay on mends what would be ignored: a settings file others can write, an
   const closed = { env: { FACTORY_FOREMAN_USER_DIR: home, CLAUDE_CONFIG_DIR: `${home}-claude` }, isTTY: true, prompt: async () => { throw new Error('closed') } }
   assert.equal((await relay(closed, { positionals: [ 'on', 'claude-app' ] })).out, 'Nothing changed.')
   const yes = person(home, 'y')
-  assert.match((await relay(yes.ctx, { positionals: [ 'on', 'claude-app' ] })).out, /^Approvals relayed from claude-app are on\.( Added the rule to .*)?$/)
+  assert.match((await relay(yes.ctx, { positionals: [ 'on', 'claude-app' ] })).out, /^Approvals relayed from claude-app are on\. Added the rule to .*settings\.json\.$/)
   assert.deepEqual(relayChannels(yes.ctx.env), [ 'claude-app' ])
   assert.equal(lstatSync(join(home, 'config.json')).mode & 0o777, 0o600)
   assert.equal(lstatSync(home).mode & 0o777, 0o700)
@@ -107,7 +107,7 @@ test('relay on adds one rule to Claude Code\'s own settings, keeping the rest; o
   assert.match((await relay(person(home, 'y').ctx, { positionals: [ 'on', 'claude-app' ] })).out, /already on/)
   writeFileSync(claude, JSON.stringify({ autoMode: { allow: [ '$defaults', 'factory-foreman approvals relayed from claude-app: older words' ] } }))
   const renew = person(home, 'y')
-  assert.match((await relay(renew.ctx, { positionals: [ 'on', 'claude-app' ] })).out, /^Approvals relayed from claude-app are on\.( Added the rule to .*)?$/)
+  assert.match((await relay(renew.ctx, { positionals: [ 'on', 'claude-app' ] })).out, /^Approvals relayed from claude-app are on\. Added the rule to .*settings\.json\.$/)
   assert.deepEqual(JSON.parse(readFileSync(claude, 'utf8')).autoMode.allow, [ '$defaults', relayRule('claude-app') ])
   // With no allow list, Claude Code's own entries stay in force alongside the rule.
   writeFileSync(claude, JSON.stringify({ autoMode: { soft_deny: [ 'x' ] } }))
@@ -120,7 +120,7 @@ test('relay on adds one rule to Claude Code\'s own settings, keeping the rest; o
   await relay(racing.ctx, { positionals: [ 'on', 'claude-app' ] })
   assert.deepEqual(JSON.parse(readFileSync(claude, 'utf8')), { theme: 'dark', autoMode: { allow: [ '$defaults', relayRule('claude-app') ] } })
   const off = person(home, 'y')
-  await relay(off.ctx, { positionals: [ 'off', 'claude-app' ] })
+  assert.match((await relay(off.ctx, { positionals: [ 'off', 'claude-app' ] })).out, /are off\. Took the rule out of .*settings\.json\.$/)
   assert.match(off.asked[0], /Its rule comes out of/)
   assert.deepEqual(JSON.parse(readFileSync(claude, 'utf8')).autoMode.allow, [ '$defaults' ])
   // Settings that aren't valid JSON aren't touched; the relay still turns on, and says so.
