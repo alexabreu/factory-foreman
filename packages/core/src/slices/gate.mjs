@@ -17,9 +17,9 @@
 // with a temporary index (only reading .git, so it works where .git is
 // read-only), with the repo's installed node_modules linked in (or cloned:
 // exportPackages).
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, normalize, posix, relative } from 'node:path'
+import { dirname, isAbsolute, join, normalize, posix, relative, sep } from 'node:path'
 import { Refusal } from '../errors.mjs'
 import { acsIn } from './plan.mjs'
 import { matchesAny } from '../util/glob.mjs'
@@ -279,6 +279,32 @@ function walk(dir, root = dir, out = []) {
   return out
 }
 
+// The report files under root matching the globs. Each glob is walked from its
+// literal leading folders, so one that starts with node_modules (say
+// node_modules/.out/*.xml) is found there; below those folders, and for the
+// rest of the tree, node_modules and .git are skipped. Reports are deleted
+// before each run, so a glob must stay inside the export: one that leaves it,
+// or reaches a linked folder outside it, is refused.
+export function reportsUnder(root, globs) {
+  const out = []
+  const real = realpathSync(root)
+  for (const glob of globs) {
+    const literal = []
+    for (const part of glob.split('/').slice(0, -1)) {
+      if (/[*?[\]{}]/.test(part)) break
+      literal.push(part)
+    }
+    const prefix = normalize(join(...literal, '.'))
+    if (isAbsolute(glob) || prefix === '..' || prefix.startsWith(`..${sep}`)) throw new Refusal(`evidence.reports ${glob} leaves the repo; report globs are paths inside it.`)
+    const from = join(root, prefix)
+    if (!existsSync(from)) continue
+    const at = realpathSync(from)
+    if (at !== real && !at.startsWith(`${real}${sep}`)) throw new Refusal(`evidence.reports ${glob} reaches ${prefix}, which is linked from outside the test copy, so its reports would be shared and deleted there. Set exportPackages to "clone", or write the reports elsewhere.`)
+    for (const f of walk(from, root)) if (matchesAny(f, [ glob ])) out.push(join(root, f))
+  }
+  return out
+}
+
 // The installed packages in an export: linked by default. A repo whose dev
 // server serves only files under its root (Vite's server.fs.allow, say) sets
 // exportPackages: "clone", so they're cloned in instead (copy-on-write on APFS,
@@ -326,7 +352,7 @@ async function runTests(ctx, { dir, config, tests, providers = [] }) {
   const ac = config.tests.ac
   const cwd = join(dir, ac.cwd ?? '.')
   const files = tests.map((t) => relative(cwd, join(dir, t)).split('\\').join('/'))
-  const reportFiles = () => [ ...new Set([ ...walk(cwd).filter((f) => matchesAny(f, config.evidence.reports)).map((f) => join(cwd, f)), ...walk(dir).filter((f) => matchesAny(f, config.evidence.reports)).map((f) => join(dir, f)) ]) ]
+  const reportFiles = () => [ ...new Set([ cwd, dir ].flatMap((root) => reportsUnder(root, config.evidence.reports))) ]
   // Reports from an earlier run (or committed ones) mustn't count.
   for (const f of reportFiles()) rmSync(f, { force: true })
   // Evidence providers may adjust the run (Playwright video, say); only at head.
