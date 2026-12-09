@@ -40,15 +40,15 @@ can ask the same way.
 
 ## Using it
 
-Setup is being reduced to one install of a plugin. Until that ships:
-
 1. Install the [factory-foreman App](docs/github-app.md#installing-it-on-a-repo) on the repo. Publishing also needs
    write access to this repo ([why](docs/github-app.md#running-the-publisher)).
-2. Put the CLI on your PATH from a clone of this repo (`packages/core/src/cli.mjs` is the `factory-foreman`
-   binary), and sign in to `gh`.
+2. Install the factory-foreman plugin in Claude Code, from this repo's marketplace (`/plugin marketplace add
+   alexabreu/factory-foreman`, then `/plugin install factory-foreman@factory-foreman`). It brings the CLI, the
+   approve and capture hooks, the skill and the reviewer agents, and checks your setup when a session starts. A
+   double-click setup file that does this for Claude Code and Codex is on its way. Sign in to `gh`.
 3. Add `factory-foreman.config.json` to the repo (see [packages/core/README.md](packages/core/README.md#slices) for
-   the test and preview settings) and deploy the skill, agents and hooks with [APM](https://github.com/microsoft/apm)
-   from `packages/core/apm`.
+   the test and preview settings). To pin the skill and agents per repo, deploy them with
+   [APM](https://github.com/microsoft/apm) from `packages/core/apm`; APM doesn't deploy the hooks, the plugin does.
 4. For wireframes and show scripts, install [agent-browser](https://github.com/vercel-labs/agent-browser).
 
 Then ask your agent to start on an issue. [packages/core/README.md](packages/core/README.md) is the full reference:
