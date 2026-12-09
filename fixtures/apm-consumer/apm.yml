@@ -1,0 +1,10 @@
+# CI installs factory-foreman's APM package here and audits what APM deploys:
+# personas and skills only. Hooks ship in the plugin, not through APM.
+name: apm-consumer
+version: 0.1.0
+targets:
+  - claude
+  - codex
+dependencies:
+  apm:
+    - ../../packages/core/apm

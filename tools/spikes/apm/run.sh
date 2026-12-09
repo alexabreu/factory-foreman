@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Spike B: can APM deploy a package that pnpm installed into node_modules, for
 # claude, codex and copilot, and does `apm audit --ci` accept the result?
-# Needs `apm` (pip install apm-cli==0.35.0) and pnpm. Writes only under a temp dir.
+# Needs `apm` (0.40.0; tools/apm.sha256 has its checksums) and pnpm. Writes only under a temp dir.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
