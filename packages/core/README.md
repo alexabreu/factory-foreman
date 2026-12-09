@@ -132,7 +132,10 @@ agent to approve; it runs `factory-foreman approve …` (or `approve slice`,
 everything and say what would happen, then has Claude Code ask the person in
 its own permission prompt: the version and its slices, or the PR's head
 commit, iteration and CI. Their Allow is the approval: it's posted under their
-GitHub login, marked `"via": "claude-code-ask"`. Approving a slice merges it
+GitHub login, marked `"via": "claude-code-ask"`, with digests of the chat session
+and of the tool call you allowed. `factory-foreman verify <record.json> --transcript
+<session.jsonl>` matches a record to that call in your own chat history: it shows
+the approve command really ran there, though not who tapped Allow. Approving a slice merges it
 once CI is green.
 
 The command must be plain: `factory-foreman approve …` (or `npx` /
