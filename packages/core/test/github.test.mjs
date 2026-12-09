@@ -17,10 +17,12 @@ function recorder(outputs = {}) {
 
 // A stand-in for gh as the developer, for the publish queue: stores batches, dispatches
 // runs, and serves the results a run would leave.
-function publisherWorld({ fail = null, watchFails = false, canPush = true } = {}) {
+function publisherWorld({ fail = null, watchFails = false, canPush = true, lateRun = 0 } = {}) {
   const calls = []
   const refs = new Map()
+  const late = new Map()
   let n = 0
+  let polls = 0
   const run = async (args, { input } = {}) => {
     calls.push({ args, input })
     const line = args.join(' ')
@@ -31,10 +33,17 @@ function publisherWorld({ fail = null, watchFails = false, canPush = true } = {}
       const batch = calls.filter((c) => /git\/blobs/.test(c.args.join(' '))).at(-1)
       const ops = JSON.parse(Buffer.from(JSON.parse(batch.input).content, 'base64').toString()).ops
       const results = ops.map((op, i) => (fail?.at === i ? null : op.op === 'create-artifact' ? { op: op.op, artifact: 40 + i } : { op: op.op })).filter((r, i) => !fail || i < fail.at)
-      refs.set(ref.replace(/batch$/, 'result'), { results, ...(fail ? { error: fail.error } : {}) })
+      ;(lateRun ? late : refs).set(ref.replace(/batch$/, 'result'), { results, ...(fail ? { error: fail.error } : {}) })
       return `https://github.com/p/ff/actions/runs/${900 + n}\n`
     }
-    if (line.startsWith('run watch')) { if (fail || watchFails) throw Object.assign(new Error('run failed'), { stderr: 'exit 1' }); return '' }
+    // A run that's still going: the first status read drops, then it says in_progress until the lateRun-th read says completed.
+    if (line.startsWith('run view') && line.includes('--json status')) {
+      if (++polls === 1) throw Object.assign(new Error('gh failed'), { stderr: 'connection reset' })
+      if (polls < lateRun) return 'in_progress\n'
+      for (const [ k, v ] of late) refs.set(k, v)
+      return 'completed\n'
+    }
+    if (line.startsWith('run watch')) { if (fail || watchFails || lateRun) throw Object.assign(new Error('run failed'), { stderr: 'exit 1' }); return '' }
     if (line === 'api repos/p/ff --jq .permissions.push') return `${canPush}\n`
     if (line === 'api user --jq .login') return 'ana\n'
     if (line.startsWith('api repos/o/r/git/ref/factory-foreman/publish/')) {
@@ -49,10 +58,17 @@ function publisherWorld({ fail = null, watchFails = false, canPush = true } = {}
     return ''
   }
   const said = []
-  const publish = publishQueue({ repo: 'o/r', run, publisher: { repo: 'p/ff', workflow: 'publish.yml', bot: 'b[bot]' }, newBatchId: () => `batch-${calls.length.toString().padStart(4, '0')}`, say: (l) => said.push(l) })
+  const publish = publishQueue({ repo: 'o/r', run, sleep: async () => {}, publisher: { repo: 'p/ff', workflow: 'publish.yml', bot: 'b[bot]' }, newBatchId: () => `batch-${calls.length.toString().padStart(4, '0')}`, say: (l) => said.push(l) })
   return { calls, run, publish, said, gh: createGitHub({ repo: 'o/r', run, publish, botLogin: 'b[bot]' }) }
 }
 const batches = (calls) => calls.filter((c) => /git\/blobs/.test(c.args.join(' '))).map((c) => JSON.parse(Buffer.from(JSON.parse(c.input).content, 'base64').toString()))
+
+test('a watch that gives up while the run is still going waits for the run, through a dropped read, then takes its results', async () => {
+  const { calls, gh } = publisherWorld({ lateRun: 3 })
+  await gh.comment(7, 'hello', 'app')
+  await gh.flush()
+  assert.equal(calls.filter((c) => c.args.join(' ').includes('--json status')).length, 3)
+})
 
 test('App writes are queued and published in one batch before the next GitHub call; reads stay the developer\'s', async () => {
   const { calls, gh } = publisherWorld()

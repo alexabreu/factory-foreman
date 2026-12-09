@@ -132,6 +132,10 @@ export function publishQueue({ repo, run, publisher = PUBLISHER, newBatchId = ne
     throw new Error(`Dispatched the publish workflow for batch ${id} but can't find its run in ${publisher.repo}.`)
   }
 
+  async function runStatus(runId) {
+    return (await run([ 'run', 'view', runId, '-R', publisher.repo, '--json', 'status', '--jq', '.status' ])).trim()
+  }
+
   // Why a run failed before it stored results: its first error annotation (the workflow's ::error:: line).
   async function runError(runId) {
     try {
@@ -165,13 +169,26 @@ export function publishQueue({ repo, run, publisher = PUBLISHER, newBatchId = ne
       link = `https://github.com/${publisher.repo}/actions/runs/${runId}`
       say(`Publishing ${ops.length} write(s) as the App: ${link}`)
       let failed = null
+      const until = Date.now() + WATCH_TIMEOUT
       try {
         await run([ 'run', 'watch', runId, '-R', publisher.repo, '--exit-status', '--interval', '3' ], { timeout: WATCH_TIMEOUT })
       } catch (error) {
         failed = error
       }
-      if (failed?.killed && !(await results(id))) throw new Refusal(`The publish run hasn't finished after ${WATCH_TIMEOUT / 60_000} minutes and may still post ${ops.length} write(s): ${link}. Don't run this again until it's done.`)
-      const got = await results(id)
+      // gh run watch can give up while the run is still going (a dropped request, say):
+      // then wait for the run itself, through dropped reads too, before judging it by its results.
+      let timedOut = Boolean(failed?.killed)
+      let got = null
+      while (failed && !timedOut) {
+        try {
+          got = await results(id)
+          if (got || (await runStatus(runId)) === 'completed') break
+        } catch { /* gh dropped this read too: try again until the deadline */ }
+        if (Date.now() > until) timedOut = true
+        else await sleep(3000)
+      }
+      got ??= await results(id)
+      if (timedOut && !got) throw new Refusal(`The publish run hasn't finished after ${WATCH_TIMEOUT / 60_000} minutes and may still post ${ops.length} write(s): ${link}. Don't run this again until it's done.`)
       const done = got?.results?.length ?? 0
       // A complete, clean result counts even when watching the run failed (a dropped connection, say).
       if (failed && !(got && !got.error && done === ops.length)) {
