@@ -15,6 +15,11 @@ first and are frozen; the code then has to make them pass.
      importing only the files the contracts name;
    - one show script per visual AC: `{ "ac": "AC-1", "says": "…", "url": "/",
      "steps": [ { "fill": "<test id>", "text": "…" }, { "click": "<test id>" } ] }`.
+     Where a contract's test id is a control's accessible name, a fill, click
+     or check step takes `{ "role": "button", "name": "<that name>" }`, and a
+     wait also takes milliseconds (`{ "wait": 15000 }`) for an app that loads
+     before its controls exist. The url is the page the app shows on its own: for a
+     Storybook story, its `iframe.html?id=…` page, not the manager.
    Commit those files, and only those, as one commit. Then
    `factory-foreman slice tests <n> --save` freezes them. Never edit them after.
 3. Build the slice in its own files (the Design lists them) plus the repo's
