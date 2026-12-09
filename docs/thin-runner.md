@@ -295,8 +295,9 @@ There's no runner process. Four things do the job:
 
 - **The App merges a slice after the person's Allow (D68).** The approval is the person's tap on the harness's own
   Allow (D67), recorded by factory-foreman against the slice PR's head. Then **the App performs the merge** through
-  the publish workflow, with GitHub's asynchronous merge API (a stacked PR refuses the plain merge, spike S1), pinned
-  to the head that was approved, so a push in between makes the merge fail. To be tested with the App's token first. Never the agent's own `gh` command, and not the person's login.
+  the publish workflow, and only at the head that was approved, so a push in between stops it. A stacked PR refuses
+  `gh pr merge` (spike S1), so it goes through `gh stack merge` or GitHub's asynchronous merge API; how that holds
+  the merge to the approved head is tested with the App's token first. Never the agent's own `gh` command, and not the person's login.
 - **A teammate's approval** on the slice PR counts the same (D44): a person with write access other than the
   developer whose login dispatches the workflow.
 - **The feature PR into the base branch:** GitHub's normal review and merge. A person decides.
@@ -326,7 +327,7 @@ authors the PRs, the person can approve them on GitHub.
 | --- | --- |
 | Publishing snapshots and deltas | Writes issue artifacts and the issue body |
 | Opening PRs | Opens slice and feature PRs, so the person can approve them on GitHub |
-| Merging slices (later) | Merges an approved slice once the recorded approval matches the slice's patch id; in M1 the person merges on GitHub |
+| Merging slices | Merges a slice after the person's Allow (D67), or a teammate's approval on GitHub, at the head that was approved (D68) |
 
 **No App key on a laptop.** The prototype kept `app.pem` in `~/.config/factory-foreman` and signed locally. That's
 gone: the key exists only as a GitHub environment secret in the publisher repo (D62), and the CLI dispatches the
