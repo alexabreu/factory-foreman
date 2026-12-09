@@ -153,20 +153,6 @@
           }
         }
       ]
-    },
-    "evals": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "dir": { "type": "string", "minLength": 1 },
-        "judge": {
-          "oneOf": [
-            { "type": "null" },
-            { "type": "object", "required": ["command"], "additionalProperties": false, "properties": { "command": { "$ref": "#/$defs/argv" } } }
-          ]
-        },
-        "maxDrop": { "type": "number", "minimum": 0 }
-      }
     }
   },
   "$defs": {
