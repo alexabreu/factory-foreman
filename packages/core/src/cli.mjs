@@ -14,7 +14,6 @@ import { note } from './commands/note.mjs'
 import { review } from './commands/review.mjs'
 import { slice } from './commands/slice.mjs'
 import { status } from './commands/status.mjs'
-import { relay } from './commands/relay.mjs'
 import { wireframes } from './commands/wireframes.mjs'
 import { loadConfig } from './config/load.mjs'
 import { Refusal } from './errors.mjs'
@@ -24,7 +23,7 @@ import { detectHarness, gitCommonDir, stateDir, worktreeDraftPath } from './stat
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
-export const COMMANDS = { note, draft, wireframes, review, checkpoint, amend, approve, slice, status, relay }
+export const COMMANDS = { note, draft, wireframes, review, checkpoint, amend, approve, slice, status }
 
 const HELP = `factory-foreman ${version}
 
@@ -46,7 +45,6 @@ const HELP = `factory-foreman ${version}
   slice merge <n>                      (a person, in their own terminal)
   slice list
   status
-  relay <on|off> <channel>             turn approvals from a Claude card on or off (a person, in their own terminal)
 
 Every issue command takes --issue <n>, or reads it from a factory-foreman/<n> branch.
 Add --json for machine-readable output.`

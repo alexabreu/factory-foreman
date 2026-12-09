@@ -14,7 +14,7 @@
 // asking, so anything not plainly Claude Code is refused as before. So are
 // modes where Claude Code wouldn't ask.
 import { spawnSync } from 'node:child_process'
-import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 
@@ -96,36 +96,7 @@ export function chatDecision(payload, command, reason, { lex }) {
   return args ? chatAsk(payload, args) : { refuse: PLAIN }
 }
 
-// A relayed approval (the person confirmed in a channel they turned on in
-// their own settings; see the CLI's src/approval/ask.mjs) goes through as one
-// plain `factory-foreman` command naming that channel, the action and what was
-// shown, and who approves, each once. Every other approve or merge from an
-// agent's shell is still refused, and so is an agent touching those settings.
 const userDir = () => process.env.FACTORY_FOREMAN_USER_DIR || join(homedir(), '.factory-foreman')
-// Mirrors the CLI's rule (src/approval/ask.mjs relayChannels): the person's own
-// file, not a link or writable by others, and no reserved names. The hook has
-// no dependencies, so the rule is repeated here and a test keeps the two equal.
-const RESERVED = new Set([ 'terminal', 'chat', 'claude-code-ask', 'relayed' ])
-const relayChannels = (action = 'approve') => {
-  try {
-    const file = join(userDir(), 'config.json'); const st = lstatSync(file)
-    if (!st.isFile() || (st.mode & 0o022) || (process.getuid && st.uid !== process.getuid())) return []
-    const approvals = JSON.parse(readFileSync(file, 'utf8'))?.approvals
-    const named = (list) => (Array.isArray(list) ? list.filter((c) => typeof c === 'string' && /^[\w-]{1,40}$/.test(c) && !RESERVED.has(c)) : [])
-    const on = named(approvals?.relay)
-    return action === 'replace' ? on.filter((c) => named(approvals?.relayReplace).includes(c)) : on
-  } catch { return [] }
-}
-export function relayedAllowed(command, { lex }) {
-  if (typeof command !== 'string' || !/^\s*factory-foreman\s/.test(command)) return false
-  const args = plain(command, lex)
-  if (!args || args.some((w) => w === '--' || /[*?[\]{}~]/.test(w))) return false
-  const action = args[0] === 'approve' ? 'approve' : args[0] === 'slice' && args[1] === 'merge' ? 'merge' : args[0] === 'slice' && args[1] === 'tests' && args.includes('--replace') ? 'replace' : null
-  if (!action) return false
-  const value = (flag) => { const at = args.flatMap((w, i) => (w === flag || w.startsWith(`${flag}=`) ? [ i ] : [])); const v = at.length !== 1 ? null : args[at[0]].includes('=') ? args[at[0]].slice(flag.length + 1) : args[at[0] + 1] ?? null; return v && !v.startsWith('-') ? v : null }
-  const relay = /^([\w-]{1,40}):[\w.:-]{1,200}$/.exec(value('--relayed') ?? '')
-  return Boolean(relay && new RegExp(`^${action}:[0-9a-f]{7,64}$`, 'i').test(value('--expect') ?? '') && /^@?[\w-]{1,39}$/.test(value('--as') ?? '') && relayChannels(action).includes(relay[1]))
-}
 // The person's own factory-foreman settings and tickets aren't the agent's to
 // write. A file edit is checked by its paths only: Claude Code's Write/Edit
 // carry file_path; Codex's apply_patch carries the patch in tool_input.command,

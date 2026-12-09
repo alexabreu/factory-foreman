@@ -25,10 +25,9 @@ first and are frozen; the code then has to make them pass.
    `factory-foreman slice tests <n> --save` freezes them. Never edit them after,
    with one exception: if a frozen test turns out wrong before any build commit
    is pushed, amend the tests commit and ask the person to replace them: they
-   confirm `slice tests <n> --save --replace` (in a terminal, or by a card tap
-   relayed with `--relayed … --expect replace:<new tests commit>`; a person who
-   turned card approvals on before they covered this runs `relay on` again). It
-   goes through the same base check. Once the build is pushed they stay.
+   confirm `slice tests <n> --save --replace` (run it as one plain command and
+   they tap Allow when the app asks, or they run it in a terminal). It goes
+   through the same base check. Once the build is pushed they stay.
 3. Build the slice in its own files (the Design lists them) plus the repo's
    shared files. Commit.
 4. `factory-foreman slice review <n>`: run each brief as a subagent, settle

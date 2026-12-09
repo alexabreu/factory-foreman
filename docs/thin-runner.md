@@ -527,7 +527,7 @@ words, formats or ideas, not the tool), **Optional** (a team can plug it in, or 
 
 | Tier | Harness | What works | Known gaps |
 | --- | --- | --- | --- |
-| 1 | Claude Code | Everything: hooks, AskUserQuestion, subagents with tool limits, transcripts with model, effort and tokens | Auto mode blocks agent merges (why the App merges) |
+| 1 | Claude Code | Everything: hooks, AskUserQuestion, subagents with tool limits, transcripts with model, effort and tokens | Auto mode blocks allow-rule merges (why the App merges); a hook's "ask" still reaches the person there (D67) |
 | 2 | Codex CLI | Hooks (Stop continues the turn), subagents, rollout logs with model, effort and tokens | A changed hook is skipped until the person re-trusts it; agents' `tools` limits are dropped, so reviewers aren't read-only; the question UI in default mode is unverified |
 | 3 | Copilot / VS Code | Agents, skills, hooks through APM | Stop continuation and matchers unverified; no provenance fields; the readiness question falls back to chat |
 
@@ -607,11 +607,11 @@ Paths are under `packages/core/` (`src/…` and `apm/…`).
 
 | Module | Why |
 | --- | --- |
-| Chat approval tickets, `approve slice`, the approve-guard's ticket and relay paths | One approval path: a recorded answer in chat or on a card, and the App merges |
+| The approve-guard's relay path (removed 9 Dec) | One approval path: the app's own Allow, through the chat ticket (D67) |
 | Slice restack and retarget | `gh stack` |
 
-Relayed approvals (#11) aren't deleted outright: their record (channel, reference, what was shown, who answered)
-becomes the decision shape in the ledger.
+Relayed approvals (#11) were removed on 9 Dec (D67): a relayed tap reached the agent only as another agent's words.
+Card answers stay in the ledger as decisions, not approvals.
 
 ### Add
 
