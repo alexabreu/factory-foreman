@@ -56,8 +56,9 @@ the person's behalf.
 3. Follow `references/shape.md` or `references/design.md` for what goes in each
    section. For a Design whose Shape has a visual criterion, write its
    wireframes and run `factory-foreman wireframes design` (see
-   `references/design.md`); it renders, commits and pushes them, and writes
-   the draft's Wireframes section. In Codex it checks the pages, then refuses:
+   `references/design.md`); it renders them into one local media commit (the
+   checkpoint publishes it with the Design) and writes the draft's Wireframes
+   section. In Codex it checks the pages, then refuses:
    ask the person to run the command it names in their terminal, don't edit
    the draft meanwhile, then re-read the draft it updated and carry on.
 4. Show the person the draft and settle anything they raise.
