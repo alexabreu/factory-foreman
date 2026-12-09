@@ -74,7 +74,8 @@ export async function relay(ctx, { positionals }) {
     rmSync(tmp, { force: true })
   }
   // Read again: Claude Code may have written its settings while the question was open.
-  const now = claudeRelayPlan(ctx.env, channel, state === 'on')
+  // Only the change the question named: a file fixed or changed meanwhile waits for the next run.
+  const now = claude.settings ? claudeRelayPlan(ctx.env, channel, state === 'on') : claude
   if (now.settings) writeClaudeSettings(now)
-  return { out: `Approvals relayed from ${channel} are ${state}.${now.why ? ` Claude Code's settings weren't changed: ${now.why}.` : ''}`, json: { channel, state, changed: true, claudeSettings: now.settings ? now.file : null } }
+  return { out: `Approvals relayed from ${channel} are ${state}.${now.why ? ` Claude Code's settings weren't changed: ${now.why}.` : now.settings ? ` ${state === 'on' ? 'Added the rule to' : 'Took the rule out of'} ${now.file}.` : ''}`, json: { channel, state, changed: true, claudeSettings: now.settings ? now.file : null } }
 }
