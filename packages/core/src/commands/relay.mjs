@@ -48,7 +48,7 @@ export async function relay(ctx, { positionals }) {
   const claudeDone = claude.same || claude.why
   // An older opt-in (approve and merge only) is asked again, with what it now covers.
   if (claudeDone && (state === 'on' ? relayChannels(ctx.env, 'replace').includes(channel) : !list.includes(channel) && !replaces.includes(channel))) {
-    return { out: `Approvals relayed from ${channel} are already ${state}.`, json: { channel, state, changed: false } }
+    return { out: `Approvals relayed from ${channel} are already ${state}.${claude.why ? ` Claude Code's settings aren't changed: ${claude.why}.` : ''}`, json: { channel, state, changed: false } }
   }
 
   const what = state === 'on'
@@ -73,6 +73,8 @@ export async function relay(ctx, { positionals }) {
   } finally {
     rmSync(tmp, { force: true })
   }
-  if (claude.settings) writeClaudeSettings(claude)
-  return { out: `Approvals relayed from ${channel} are ${state}.${claude.why ? ` Claude Code's settings weren't changed: ${claude.why}.` : ''}`, json: { channel, state, changed: true, claudeSettings: claude.settings ? claude.file : null } }
+  // Read again: Claude Code may have written its settings while the question was open.
+  const now = claudeRelayPlan(ctx.env, channel, state === 'on')
+  if (now.settings) writeClaudeSettings(now)
+  return { out: `Approvals relayed from ${channel} are ${state}.${now.why ? ` Claude Code's settings weren't changed: ${now.why}.` : ''}`, json: { channel, state, changed: true, claudeSettings: now.settings ? now.file : null } }
 }

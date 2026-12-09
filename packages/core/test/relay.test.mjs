@@ -102,13 +102,23 @@ test('relay on adds one rule to Claude Code\'s own settings, keeping the rest; o
   const on = await relay(yes.ctx, { positionals: [ 'on', 'claude-app' ] })
   assert.equal(on.json.claudeSettings, claude)
   assert.match(yes.asked[0], /a rule is added to .*settings\.json \(autoMode allow; nothing else changes\)/)
-  assert.deepEqual(JSON.parse(readFileSync(claude, 'utf8')), { model: 'x', autoMode: { allow: [ '$defaults', 'Pushing to my fork is fine', relayRule('claude-app') ], soft_deny: [ '$defaults' ] } })
+  assert.deepEqual(JSON.parse(readFileSync(claude, 'utf8')), { model: 'x', autoMode: { allow: [ 'Pushing to my fork is fine', relayRule('claude-app') ], soft_deny: [ '$defaults' ] } })
   // Already on everywhere: nothing is asked. With the rule gone, it's asked again.
   assert.match((await relay(person(home, 'y').ctx, { positionals: [ 'on', 'claude-app' ] })).out, /already on/)
   writeFileSync(claude, JSON.stringify({ autoMode: { allow: [ '$defaults', 'factory-foreman approvals relayed from claude-app: older words' ] } }))
   const renew = person(home, 'y')
   assert.equal((await relay(renew.ctx, { positionals: [ 'on', 'claude-app' ] })).out, 'Approvals relayed from claude-app are on.')
   assert.deepEqual(JSON.parse(readFileSync(claude, 'utf8')).autoMode.allow, [ '$defaults', relayRule('claude-app') ])
+  // With no allow list, Claude Code's own entries stay in force alongside the rule.
+  writeFileSync(claude, JSON.stringify({ autoMode: { soft_deny: [ 'x' ] } }))
+  await relay(person(home, 'y').ctx, { positionals: [ 'on', 'claude-app' ] })
+  assert.deepEqual(JSON.parse(readFileSync(claude, 'utf8')).autoMode, { soft_deny: [ 'x' ], allow: [ '$defaults', relayRule('claude-app') ] })
+  // What Claude Code writes while the question is open is kept.
+  const racing = person(home, 'y')
+  racing.ctx.prompt = async () => { writeFileSync(claude, JSON.stringify({ theme: 'dark', autoMode: { allow: [ '$defaults' ] } })); return 'y' }
+  writeFileSync(claude, JSON.stringify({ autoMode: { allow: [ '$defaults' ] } }))
+  await relay(racing.ctx, { positionals: [ 'on', 'claude-app' ] })
+  assert.deepEqual(JSON.parse(readFileSync(claude, 'utf8')), { theme: 'dark', autoMode: { allow: [ '$defaults', relayRule('claude-app') ] } })
   const off = person(home, 'y')
   await relay(off.ctx, { positionals: [ 'off', 'claude-app' ] })
   assert.match(off.asked[0], /Its rule comes out of/)
@@ -121,4 +131,7 @@ test('relay on adds one rule to Claude Code\'s own settings, keeping the rest; o
   assert.match(out, /are on\. Claude Code's settings weren't changed: .* isn't valid JSON/)
   assert.equal(readFileSync(claude, 'utf8'), '{ not json')
   assert.deepEqual(relayChannels(bad.ctx.env, 'replace'), [ 'claude-app' ])
+  assert.match((await relay(person(home, 'y').ctx, { positionals: [ 'on', 'claude-app' ] })).out, /already on\. Claude Code's settings aren't changed: .* isn't valid JSON/)
+  assert.match(relayRule('claude-app'), /never count as a tap/)
+  assert.doesNotMatch(relayRule('claude-app'), /checks the flags against/)
 })
