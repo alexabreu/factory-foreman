@@ -85,10 +85,10 @@ process.exitCode = cases.some((c) => c.error) ? 1 : 0
 `
 
 const CONFIG = {
-  reviewers: { shape: [], design: [], slice: [ 'code-reviewer' ], verify: [] },
+  reviewers: { shape: [], design: [], slice: [ 'code-reviewer' ] },
   secondOpinion: null,
   tests: { ac: { files: [ 'e2e/**/*.ac.mjs' ], run: [ 'node', 'run-ac.mjs' ], cwd: '.', timeout: 60_000 }, show: { files: [ 'show/**/*.json' ] } },
-  checks: { tiers: { slice: [ { name: 'syntax', run: [ 'node', '--check', 'src/app.mjs' ], when: 'changed:src/**' } ], verify: 'ci' }, plugins: [] },
+  checks: { tiers: { slice: [ { name: 'syntax', run: [ 'node', '--check', 'src/app.mjs' ], when: 'changed:src/**' } ] } },
 }
 
 function developer(world, login, { isTTY = false, answer = '', config = {} } = {}) {
