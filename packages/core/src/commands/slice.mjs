@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pinnedUrl, publishMedia } from '../assets/publish.mjs'
+import { buildMedia, publishMedia } from '../media/media.mjs'
 import { CONFIG_FILE, loadConfig } from '../config/load.mjs'
 import { evidenceSection, loadProviders } from '../evidence/providers.mjs'
 import { Refusal } from '../errors.mjs'
@@ -408,22 +408,11 @@ async function iterate(ctx, { positionals }) {
 // Publishes the evidence, pushes the slice, posts the iteration and tags it.
 async function pushIteration(ctx, { n, s, slice, tip, github, config, reviewers, checks, gate, shows, evidence, changed, lines, warnings }) {
   const k = (slice.iterations?.length ?? 0) + 1
-  // Evidence first, in a hidden ref under slices/<n>/iter-<k>/, so the
-  // comment can link it pinned; a failure stops before the slice is pushed.
+  // Evidence first, as a media commit under slices/<n>/iter-<k>/ made here, so
+  // the comment can link it pinned; the App publishes it with the comment. A
+  // retry with the same files makes the same commit.
   const files = evidence.flatMap((e) => e.files.map((f) => ({ ...f, published: `${e.name}-${f.name}`.replace(/[^\w.-]/g, '-') })))
-  const folder = `slices/${s}/iter-${k}`
-  // A retry of this same head and iteration (the slice push failed after the
-  // evidence went up) reuses that commit instead of publishing it again.
-  const pendingFile = join(ctx.stateDir(), `evidence-slice-${s}.json`)
-  let pending = null
-  try { pending = JSON.parse(readFileSync(pendingFile, 'utf8')) } catch { /* none */ }
-  // Reused only when it's exactly these files, byte for byte.
-  const digests = Object.fromEntries(files.map((f) => [ f.published, sha256(readFileSync(f.path)) ]))
-  const reuse = pending?.head === tip && pending?.k === k && pending.repo === github.repo && files.length && files.length === Object.keys(pending.files ?? {}).length && files.every((f) => pending.files[f.published] === digests[f.published])
-  const published = !files.length ? null : reuse
-    ? { commit: pending.commit, url: (name) => pinnedUrl(github.repo, pending.commit, `${folder}/${name}`) }
-    : await (ctx.publishMedia ?? publishMedia)(ctx, { n, folder, files: files.map((f) => ({ name: f.published, path: f.path })), message: `Evidence for slice ${s}, iteration ${k} (#${n})`, what: 'the evidence' })
-  if (published && !reuse) writeFileSync(pendingFile, `${JSON.stringify({ head: tip, k, repo: github.repo, commit: published.commit, files: digests })}\n`)
+  const published = files.length ? await buildMedia(ctx, { n, folder: `slices/${s}/iter-${k}`, files: files.map((f) => ({ name: f.published, path: f.path })) }) : null
 
   // Push, record, then tag: a rerun on the same commit only re-tags.
   await git(ctx, [ 'push', '--quiet', 'origin', `HEAD:refs/heads/${slice.branch}` ], `Pushing ${slice.branch}`)
@@ -442,8 +431,8 @@ async function pushIteration(ctx, { n, s, slice, tip, github, config, reviewers,
     `- CI: ${runs.length ? runs.map((r) => `[${inert(r.name).replace(/[[\]]/g, '')}](${r.url})`).join(', ') : 'not started yet'}.`,
     ...(evidence.length ? [ '', `**Evidence**${published ? ` (pinned at ${short(published.commit)})` : ''}:`, evidenceSection(evidence.map((e) => ({ ...e, summary: inert(e.summary ?? ''), files: e.files.map((f) => ({ ...f, label: inert(f.label), published: f.published ?? `${e.name}-${f.name}`.replace(/[^\w.-]/g, '-') })) })), (name) => published.url(name)) ] : []),
   ].join('\n')
+  if (published) await publishMedia(ctx, github, n, published.commit)
   await postSliceRecord(github, { issue: n, slice: updated, text })
-  rmSync(pendingFile, { force: true })
   await github.ensureTag(tag, tip)
   await updateChecklist(ctx, github, n)
   return { out: [ ...warnings.map((w) => `Note: ${w}`), `Iteration ${k} of slice ${s} pushed at ${short(tip)} and tagged ${tag}.${files.length ? ` Evidence: ${files.length} file(s) at ${short(published.commit)}.` : ''}`, `When the PR is approved and CI is green, the person merges it: factory-foreman slice merge ${s}` ].join('\n'), json: { iteration, gate, checks, shows, evidence: evidence.map((e) => ({ name: e.name, ok: e.ok, summary: e.summary, files: e.files.map((f) => ({ label: f.label, kind: f.kind, url: published?.url(f.published ?? `${e.name}-${f.name}`.replace(/[^\w.-]/g, '-')) })) })) } }

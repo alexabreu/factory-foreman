@@ -53,15 +53,17 @@ deployments from `main` only, next to `.github/workflows/publish.yml`.
 
 A command queues the App's writes and publishes them in a batch whenever it
 next needs GitHub, and when it ends (even if it stopped part way; an
-interrupted command drops what's queued). It stores the batch as a commit with
-no parent under `refs/factory-foreman/publish/<id>/batch` in the target repo (no
-branch shows), with your own login, and dispatches the workflow, which posts as
-the App and stores the results under `.../result`. Each batch takes one
+interrupted command drops what's queued). It uploads the batch to the target repo
+as a raw blob, kept by `refs/factory-foreman/publish/<id>/batch` (no branch shows,
+and a blob has no author or commit, so nothing is written under your name), and
+dispatches the workflow, which posts as the App and stores the results in a
+commit of its own under `.../result`. Each batch takes one
 workflow run, about a minute, and the command waits for it. Commands check
 what they post as they go, so a checkpoint takes about five runs: several
 minutes.
 
-The workflow writes only the issue body, comments and issue artifacts, only for
+The workflow writes only the issue body, comments, issue artifacts and media
+commits (see Wireframes), only for
 someone who can write to the target repo, and each batch only once. Starting it
 needs write access to the publisher repo, so today only its owner can publish.
 Anyone who can push to the publisher's `main` can change the workflow that
@@ -199,27 +201,29 @@ renders offline and can't pull a local file into a pushed image.
 
 `factory-foreman wireframes design` renders each page to PNG with
 [agent-browser](https://github.com/vercel-labs/agent-browser) (`npm install -g
-agent-browser`, then `agent-browser install`) and puts the pages and images in
-one commit, by you, with no parent and only `design/` in it, kept by the
-hidden ref `refs/factory-foreman/media/<n>/<commit>`: no branch, tag or release
-shows it, and the ref keeps it reachable, so a posted version's images never
-go. A changed render gets a commit and ref of its own; an unchanged one keeps its
-links. Every changed render's ref stays, posted or not: plain clones don't fetch
-them, but `git clone --mirror` does. Slice evidence goes the same way,
-under `slices/<s>/iter-<k>/`. It builds and pushes that commit from a bare repo of its own,
-`.factory-foreman/media.git`, so nothing is written to your repo's `.git`: your
-working tree, index and current branch are never touched, and the issue branch
-never carries the media into the product. It pushes to origin, which must name the issue's repo, with your git
-credentials: the ssh command, credential helpers, http, URL-rewrite and signing
-settings your repo has (from its own config, its includes, or an includeIf that
-matches it) are passed on through the environment, and it signs the commit when
-you sign commits. A global `core.hooksPath` pre-push hook still runs. It needs network access.
-Then it writes the draft's `## Wireframes` section.
+agent-browser`, then `agent-browser install`) and makes the pages and images one
+commit with no parent and only `design/` in it, authored by the App, in a bare
+repo of its own, `.factory-foreman/media.git`: nothing is written to your repo's
+`.git`, your working tree, index and current branch are never touched, and
+nothing is pushed. Then it writes the draft's `## Wireframes` section, linked to
+that commit. Rendering again without a change keeps the same commit and links.
+
+When you checkpoint, the posted version's images go up: your login uploads each
+file as a raw blob (no commit, no author), and the App makes that same commit on
+GitHub, in the same workflow run as the Design, checks it has the same id, and
+keeps it by the hidden ref `refs/factory-foreman/media/<n>/<commit>`. No branch,
+tag or release shows it, the ref keeps it reachable for good, and the issue
+branch never carries the media into the product. Plain clones don't fetch these
+refs; `git clone --mirror` does. Slice evidence goes the same way, under
+`slices/<s>/iter-<k>/`, with the iteration's comment. A render made in another
+checkout and never posted can't be posted from this one: render it again here. A
+commit whose publish failed part way stays on GitHub unlinked, harmlessly; the
+next publish of the same files reuses it.
 
 Each image's alt text carries the image's full sha256, and its link is this
 repo's `design/<AC>.png` at that commit with `?raw=true`. Checkpoint reads every
-pinned image back from GitHub and refuses one that's missing or doesn't match
-its hash, so a posted version's images are the ones that were reviewed, and a
+pinned image, from GitHub or from this checkout's media commit, and refuses one
+that's missing or doesn't match its hash, so a posted version's images are the ones that were reviewed, and a
 changed image makes an amendment material. It also refuses a Design missing a
 visual criterion's wireframe, naming an unknown criterion, or holding any other
 image (titled, by reference, in HTML, or outside Wireframes). Reviewers
@@ -307,8 +311,8 @@ is only a copy of it, never read back as truth.
 
 ## Evidence
 
-Each iteration also publishes evidence for a reviewer, in a hidden ref of the
-issue's repo, under `slices/<n>/iter-<k>/` (the same plumbing as wireframes: your
+Each iteration also publishes evidence for a reviewer, in a media commit of the
+App's under `slices/<n>/iter-<k>/` (the same plumbing as wireframes: your
 checkout and its `.git` untouched), linked from the iteration comment and
 pinned to that commit. `evidence.providers` names who collects it; the default
 is the built-in `agent-browser`, which replays each frozen show script against

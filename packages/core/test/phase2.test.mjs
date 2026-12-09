@@ -15,6 +15,7 @@ import { parseExtracted, transcriptText } from '../src/capture/extract.mjs'
 import { detectHarness, readLog, stateDir, worktreeDraftPath } from '../src/state/local.mjs'
 import { parseDraft, structuralBlocks } from '../src/steps/structure.mjs'
 import { fakeGitHub } from './fixtures/github.mjs'
+import { PUBLISHER } from '../src/github/publish.mjs'
 import { DESIGN, SHAPE, WIREFRAME_COMMIT, WIREFRAME_PNG } from './structure.test.mjs'
 
 const REVIEWED = { reviewers: { shape: [ 'test-verification-engineer' ], design: [ 'software-architect', 'ux-designer?visual' ] }, secondOpinion: null }
@@ -710,8 +711,8 @@ function withOrigin(dev) {
 }
 const PAGE = (label) => `<!doctype html><title>${label}</title><main style="font:16px sans-serif"><label><input type="checkbox"> ${label}</label></main>`
 
-test('wireframes design renders each page and pushes it to a hidden ref, leaving the checkout untouched', async () => {
-  const { ana } = await approvedShape()
+test('wireframes design renders each page into a media commit by the App, pushing nothing and leaving the checkout untouched; checkpoint has the App publish it', async () => {
+  const { ana, world } = await approvedShape()
   const { origin, g, rendered, pages } = withOrigin(ana)
   await ana.run('draft', 'design')
   writeDraft(ana.draft('design'), DESIGN.replace(/\n## Wireframes[\s\S]*$/, '\n'))
@@ -724,7 +725,6 @@ test('wireframes design renders each page and pushes it to a hidden ref, leaving
   const out = await ana.run('wireframes', 'design', '--json')
   assert.equal(out.code, 0, out.err)
   const result = JSON.parse(out.out)
-  assert.equal(result.ref, `refs/factory-foreman/media/7/${result.commit}`)
   assert.deepEqual(result.files.map((f) => `${f.id} ${f.state}`), [ 'AC-1 normal', 'AC-1 empty' ])
   assert.equal(rendered.length, 2)
   assert.ok(ana.closed)
@@ -734,13 +734,13 @@ test('wireframes design renders each page and pushes it to a hidden ref, leaving
   delete before.objects
   // The checkout is exactly as it was: same commit, branch, index, files and local branches.
   assert.deepEqual({ head: g('rev-parse', 'HEAD'), branch: g('branch', '--show-current'), status: g('status', '--porcelain'), index: g('ls-files', '--stage'), branches: g('branch', '--list') }, before)
-  // The media commit holds only the pages and images, by the developer, with no parent, and no branch shows it.
-  assert.equal(origin('rev-parse', result.ref), result.commit)
-  assert.doesNotMatch(origin('for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/tags'), /assets|media/)
-  assert.equal(origin('ls-tree', '-r', '--name-only', result.commit), 'design/AC-1-empty.html\ndesign/AC-1-empty.png\ndesign/AC-1.html\ndesign/AC-1.png')
-  assert.equal(origin('log', '-1', '--format=%an|%s|%P', result.commit), 'Ana|Wireframes for the Design of #7|')
-  assert.equal(origin('show', `${result.commit}:design/AC-1.html`), PAGE('Mark read'))
-  assert.throws(() => origin('rev-parse', '--verify', 'refs/heads/factory-foreman/7'))
+  // The media commit holds only the pages and images, by the App, with no parent. Nothing was pushed.
+  const media = (...a) => execFileSync('git', [ '--git-dir', join(ana.cwd, '.factory-foreman', 'media.git'), ...a ], { encoding: 'utf8' }).trim()
+  assert.equal(media('ls-tree', '-r', '--name-only', result.commit), 'design/AC-1-empty.html\ndesign/AC-1-empty.png\ndesign/AC-1.html\ndesign/AC-1.png')
+  assert.equal(media('log', '-1', '--format=%an <%ae>|%cn <%ce>|%s|%P', result.commit), `${PUBLISHER.author.name} <${PUBLISHER.author.email}>|${PUBLISHER.author.name} <${PUBLISHER.author.email}>|factory-foreman media for #7|`)
+  assert.equal(media('show', `${result.commit}:design/AC-1.html`), PAGE('Mark read'))
+  assert.equal(origin('for-each-ref'), '')
+  assert.ok(!world.log.some((e) => e.op === 'uploadBlob' || e.op === 'storeMedia'))
   // The draft links each image at that commit.
   const draft = parseDraft(readFileSync(ana.draft('design'), 'utf8'))
   assert.deepEqual(draft.wireframes.map((w) => [ w.id, w.state, w.commit, w.path ]), [ [ 'AC-1', 'normal', result.commit, 'design/AC-1.png' ], [ 'AC-1', 'empty', result.commit, 'design/AC-1-empty.png' ] ])
@@ -754,14 +754,19 @@ test('wireframes design renders each page and pushes it to a hidden ref, leaving
   execFileSync('rm', [ join(pages, 'AC-1-empty.html') ])
   const third = JSON.parse((await ana.run('wireframes', 'design', '--json')).out)
   assert.notEqual(third.commit, result.commit)
-  assert.equal(origin('log', '-1', '--format=%P', third.commit), '')
-  assert.equal(origin('rev-parse', third.ref), third.commit)
-  assert.equal(origin('ls-tree', '-r', '--name-only', third.commit), 'design/AC-1.html\ndesign/AC-1.png')
+  assert.equal(media('log', '-1', '--format=%P', third.commit), '')
+  assert.equal(media('ls-tree', '-r', '--name-only', third.commit), 'design/AC-1.html\ndesign/AC-1.png')
   assert.notEqual(third.files[0].hash, result.files[0].hash)
-  // Checkpoint reads each pinned image back from GitHub and checks its hash.
+  // Checkpoint checks each pinned image against its hash, then the developer uploads
+  // the posted version's files as blobs and the App stores its commit, before the artifact.
   await settle(ana, 'design', { 'software-architect': [], 'ux-designer': [] })
   const posted = await ana.run('checkpoint', 'design')
   assert.equal(posted.code, 0, posted.err)
+  assert.deepEqual([ ...world.media.keys() ], [ `7/${third.commit}` ])
+  assert.deepEqual(world.media.get(`7/${third.commit}`).files.map((f) => f.path), [ 'design/AC-1.html', 'design/AC-1.png' ])
+  const ops = world.log.slice(world.log.findIndex((e) => e.op === 'uploadBlob')).filter((e) => [ 'uploadBlob', 'storeMedia', 'createArtifact', 'editArtifact' ].includes(e.op)).map((e) => `${e.op} ${e.by}`)
+  assert.deepEqual(ops.slice(0, 3), [ 'uploadBlob ana', 'uploadBlob ana', `storeMedia ${world.botLogin}` ])
+  assert.match(ops[3], /Artifact/)
   // The ux-designer's brief points at the images in the state folder; the architect's doesn't.
   const briefs = JSON.parse((await ana.run('review', 'design', '--json')).out).briefs
   const ux = briefs.find((b) => b.reviewer === 'ux-designer').brief
@@ -845,7 +850,7 @@ test('checkpoint refuses a wireframe whose pinned image is missing or isn\'t the
   // A commit GitHub doesn't have.
   writeFileSync(ana.draft('design'), text.replaceAll(commit, 'c'.repeat(40)))
   await settle(ana, 'design', { 'software-architect': [], 'ux-designer': [] })
-  assert.match((await ana.run('checkpoint', 'design')).err, /isn't on GitHub at cccccccccccc/)
+  assert.match((await ana.run('checkpoint', 'design')).err, /at cccccccccccc isn't on GitHub or in this checkout/)
 })
 
 test('the Wireframes section is replaced in place, and headings inside code blocks are left alone', async () => {
@@ -863,51 +868,29 @@ test('the Wireframes section is replaced in place, and headings inside code bloc
   assert.deepEqual(wireframeFiles(dir).files.map((f) => f.name), [ 'AC-1.html', 'AC-2.html', 'AC-2-empty.html', 'AC-10.html' ])
 })
 
-test('the media repo gets the target\'s own and included git config, in the environment', async () => {
-  const { carriedConfig } = await import('../src/commands/wireframes.mjs')
-  const cwd = mkdtempSync(join(tmpdir(), 'ff-cfg-'))
-  const g = (...a) => execFileSync('git', a, { cwd, encoding: 'utf8' }).trim()
-  g('init', '-q')
-  const media = join(cwd, '.factory-foreman', 'media.git')
-  execFileSync('git', [ 'init', '-q', '--bare', media ])
-  writeFileSync(join(cwd, 'extra.gitconfig'), '[core]\n\tsshCommand = ssh -i ~/.ssh/work\n')
-  g('config', 'include.path', join(cwd, 'extra.gitconfig'))
-  g('config', 'http.https://github.com/.extraheader', 'AUTHORIZATION: basic c2VjcmV0')
-  g('config', 'user.name', 'not carried')
-  const exec = async (argv) => { const r = spawnSync(argv[0], argv.slice(1), { cwd, encoding: 'utf8' }); return { code: r.status, stdout: r.stdout, stderr: r.stderr } }
-  const env = await carriedConfig({ exec }, media)
-  const pairs = Object.fromEntries(Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [ env[`GIT_CONFIG_KEY_${i}`], env[`GIT_CONFIG_VALUE_${i}`] ]))
-  assert.equal(pairs['core.sshcommand'], 'ssh -i ~/.ssh/work')
-  assert.equal(pairs['http.https://github.com/.extraheader'], 'AUTHORIZATION: basic c2VjcmV0')
-  assert.equal(pairs['user.name'], undefined)
-  // Global settings both repos already see aren't carried twice.
-  // (git config exits 1 when nothing matches, as on a CI runner with no credential helper.)
-  const both = spawnSync('git', [ '--git-dir', media, 'config', '--null', '--get-regexp', '^credential\\..*' ], { encoding: 'utf8' }).stdout.split('\0').filter(Boolean)
-  for (const entry of both) assert.ok(!Object.entries(pairs).some(([ k, v ]) => `${k}\n${v}` === entry), entry)
-})
-
-test('every render keeps its own hidden ref and checkpoint tags nothing; an SSH alias origin naming the repo is accepted', async () => {
+test('checkpoint publishes only the posted version\'s wireframes, once, and tags nothing', async () => {
   const { ana, world } = await approvedShape()
   await ana.run('draft', 'design')
-  const { origin, g, pages, remote } = withOrigin(ana)
+  const { pages } = withOrigin(ana)
   writeDraft(ana.draft('design'), DESIGN.replace(/\n## Wireframes[\s\S]*$/, '\n'))
   writeFileSync(join(pages, 'AC-1.html'), PAGE('draft one'))
   const first = JSON.parse((await ana.run('wireframes', 'design', '--json')).out).commit
   writeFileSync(join(pages, 'AC-1.html'), PAGE('draft two'))
   const second = JSON.parse((await ana.run('wireframes', 'design', '--json')).out).commit
-  // Each render's commit stays reachable through its own ref, so a posted version's images can't go.
-  assert.equal(origin('for-each-ref', '--format=%(objectname)', 'refs/factory-foreman/media/7'), [ first, second ].sort().join('\n'))
+  assert.notEqual(first, second)
   await settle(ana, 'design', { 'software-architect': [], 'ux-designer': [] })
   const posted = await ana.run('checkpoint', 'design')
   assert.equal(posted.code, 0, posted.err)
   assert.equal(posted.err, undefined)
+  assert.deepEqual([ ...world.media.keys() ], [ `7/${second}` ])
   assert.equal(world.tagCalls, undefined)
-  // A multi-account SSH alias for github.com, rewritten here to the bare repo.
-  g('remote', 'set-url', 'origin', 'git@github-work:owner/sandbox.git')
-  g('config', `url.${remote}.insteadOf`, 'git@github-work:owner/sandbox.git')
-  assert.equal((await ana.run('wireframes', 'design')).code, 0)
-  g('remote', 'set-url', 'origin', 'git@github-work:someone/else.git')
-  assert.match((await ana.run('wireframes', 'design')).err, /but this issue is on owner\/sandbox/)
+  // Made in another checkout and not on GitHub: refused, with what to do.
+  world.media.clear()
+  execFileSync('rm', [ '-rf', join(ana.cwd, '.factory-foreman', 'media.git') ])
+  await ana.run('draft', 'design', '--reset')
+  writeFileSync(ana.draft('design'), readFileSync(ana.draft('design'), 'utf8').replace('Keep state in reading-list.ts.', 'Keep all state in reading-list.ts.'))
+  await settle(ana, 'design', { 'software-architect': [], 'ux-designer': [] })
+  assert.match((await ana.run('checkpoint', 'design')).err, /isn't on GitHub or in this checkout; run factory-foreman wireframes design/)
 })
 
 test('inside Codex, wireframes checks the pages, then refuses with the command for the person', async () => {

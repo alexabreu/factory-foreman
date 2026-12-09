@@ -3,28 +3,26 @@
 // The drafting agent writes one small, self-contained, low-fidelity HTML file
 // per visual acceptance criterion (and one per edge state it has) in the
 // issue's state folder: .factory-foreman/<n>/wireframes/AC-1.html,
-// AC-1-empty.html. This command renders each to PNG with agent-browser, puts
-// the pages and images in one commit with no parent, kept by a hidden ref
-// (refs/factory-foreman/media/<n>/<commit>), built with git plumbing so the
-// working tree, the index and the current branch are never touched, pushes it
-// with the developer's own git credentials, and writes the draft's "## Wireframes"
-// section: one image per page, linked to its blob at that commit, so a
-// version's images never change after it is posted. The issue branch never
-// carries them, so they can't be merged into the product.
+// AC-1-empty.html. This command renders each to PNG with agent-browser, makes
+// the pages and images one media commit, locally and by the App (media/media.mjs),
+// without touching the working tree, the index or the current branch, and writes
+// the draft's "## Wireframes" section: one image per page, linked to its blob at
+// that commit, so a version's images never change after it is posted. Nothing is
+// pushed: checkpoint has the App publish the commit with the Design. The issue
+// branch never carries them, so they can't be merged into the product.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { carriedConfig, publishMedia } from '../assets/publish.mjs'
+import { buildMedia, mediaDir } from '../media/media.mjs'
 import { Refusal } from '../errors.mjs'
 import { readDraftFile } from '../review/briefs.mjs'
 import { inCodexSandbox } from '../state/local.mjs'
 import { FENCE, WIREFRAME_FOLDER, closes, parseDraft, splitFrontMatter, wireframePath, withFrontMatter } from '../steps/structure.mjs'
 import { approvedBody, loadIssue } from './common.mjs'
 
-export { carriedConfig }
 const NAME = /^(AC-\d+)(?:-([a-z][a-z0-9-]*))?\.html$/
 // A wireframe draws itself: no scripts, frames or embeds, and every reference
 // (attribute or CSS url) stays inside the page (#…) or is inline (data:). That
@@ -130,7 +128,7 @@ export async function pinnedImage(ctx, w) {
   if (existsSync(local) && sha256(readFileSync(local)) === w.hash) return local
   const out = join(dir, 'pinned', w.commit.slice(0, 12), w.path.split('/').pop())
   if (existsSync(out) && sha256(readFileSync(out)) === w.hash) return out
-  const media = join(dirname(ctx.stateDir()), 'media.git')
+  const media = mediaDir(ctx)
   const result = existsSync(join(media, 'HEAD')) ? spawnSync('git', [ '--git-dir', media, 'cat-file', 'blob', `${w.commit}:${w.path}` ], { maxBuffer: 64 * 1024 * 1024 }) : null
   let bytes = result?.status === 0 ? result.stdout : null
   if (!bytes) {
@@ -191,13 +189,11 @@ export async function wireframes(ctx, { positionals, flags }) {
     f.hash = sha256(readFileSync(f.png))
   }
 
-  // Pages and images go to a hidden ref under design/, built and pushed
-  // without touching the checkout or its .git (see assets/publish.mjs).
-  const published = await publishMedia(ctx, { n, folder: WIREFRAME_FOLDER, files: files.flatMap((f) => [ { name: f.name, path: f.html }, { name: f.name.replace(/\.html$/, '.png'), path: f.png } ]), message: `Wireframes for the Design of #${n}`, what: 'the wireframes' })
-  const { commit, ref, repo } = published
-  writeFileSync(file, withWireframes(readFileSync(file, 'utf8'), wireframesSection({ repo, commit, files })))
+  // Pages and images under design/, in a media commit made here; checkpoint publishes it.
+  const { commit } = await buildMedia(ctx, { n, folder: WIREFRAME_FOLDER, files: files.flatMap((f) => [ { name: f.name, path: f.html }, { name: f.name.replace(/\.html$/, '.png'), path: f.png } ]) })
+  writeFileSync(file, withWireframes(readFileSync(file, 'utf8'), wireframesSection({ repo: ctx.github().repo, commit, files })))
   return {
-    out: [ `Rendered ${files.length} wireframe(s) for #${n} and pushed them to ${repo} at ${commit.slice(0, 7)}:`, ...files.map((f) => `- ${f.id} ${f.state}: ${f.png}`), 'The draft\'s Wireframes section links to them at that commit. Review the Design again before you checkpoint it.' ].join('\n'),
-    json: { issue: n, commit, ref, files: files.map(({ id, state, png, hash }) => ({ id, state, png, hash })) },
+    out: [ `Rendered ${files.length} wireframe(s) for #${n} at ${commit.slice(0, 7)}:`, ...files.map((f) => `- ${f.id} ${f.state}: ${f.png}`), 'The draft\'s Wireframes section links to them at that commit; the App publishes them with the Design when you checkpoint it. Review the Design again before you checkpoint it.' ].join('\n'),
+    json: { issue: n, commit, files: files.map(({ id, state, png, hash }) => ({ id, state, png, hash })) },
   }
 }

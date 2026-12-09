@@ -19,7 +19,7 @@ on:
         description: refs/factory-foreman/publish/<id>/batch in the target repo
         required: true
       sha:
-        description: The batch commit
+        description: The batch blob
         required: true
 permissions:
   contents: read

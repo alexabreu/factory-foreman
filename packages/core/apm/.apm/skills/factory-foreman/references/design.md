@@ -63,11 +63,11 @@ before the review:
    `AC-1-empty.html`.
 4. Keep each page short (a screenful) and show only what the AC needs.
 5. Run `factory-foreman wireframes design`. It renders each page to PNG with
-   agent-browser, commits the pages and images to a hidden ref,
-   `refs/factory-foreman/media/<n>/<commit>`, without touching the checkout, pushes it, and
+   agent-browser, makes the pages and images one commit by the App in the
+   state folder, without touching the checkout or pushing anything, and
    writes the draft's Wireframes section with each image pinned to that commit.
-   Run it again after changing a page. It never writes to the repo's `.git`,
-   and it pushes, so it needs network access. In Codex it checks the pages,
+   Run it again after changing a page. It never writes to the repo's `.git`;
+   the App publishes the images when the Design is checkpointed. In Codex it checks the pages,
    then refuses, because Chrome can't start in Codex's sandbox: ask the person
    to run the command it gives in their own terminal, don't edit the draft
    meanwhile, then re-read the draft it updated and carry on.

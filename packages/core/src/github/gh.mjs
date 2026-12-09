@@ -6,6 +6,7 @@
 // developer's, or the App's own inside the publish workflow).
 import { execFile } from 'node:child_process'
 import { Refusal } from '../errors.mjs'
+import { uploadBlob } from './publish.mjs'
 
 export function ghRunner({ bin = 'gh', env = process.env, cwd } = {}) {
   return (args, { input, timeout = 0 } = {}) => new Promise((resolve, reject) => {
@@ -167,6 +168,27 @@ export function createGitHub({ repo, run: gh, publish = null, botLogin }) {
     // Publishes the App's queued writes; the CLI calls it when a command ends.
     async flush() {
       if (publish) await publish.flush()
+    },
+
+    // Media (D66). Files go up as raw blobs from this login (no commit, no author,
+    // and in no order with the App's writes, so nothing queued is published first);
+    // the App makes the commit the CLI built, in the next batch.
+    async uploadBlob(bytes) {
+      return uploadBlob(gh, repo, bytes)
+    },
+
+    // Read with the raw login, so asking doesn't publish what's queued first.
+    async mediaStored(n, commit) {
+      try {
+        return (await gh([ 'api', `repos/${repo}/git/ref/factory-foreman/media/${n}/${commit}`, '--jq', '.object.sha' ])).trim() === commit
+      } catch (error) {
+        if (/HTTP 404|Not Found/.test(error.stderr ?? error.message)) return false
+        throw error
+      }
+    },
+
+    storeMedia(n, { commit, date, files }) {
+      return app({ op: 'store-media', issue: n, commit, date, files })
     },
 
     async setBody(n, body, who = 'app') {

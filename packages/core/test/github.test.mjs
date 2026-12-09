@@ -24,7 +24,7 @@ function publisherWorld({ fail = null, watchFails = false, canPush = true } = {}
   const run = async (args, { input } = {}) => {
     calls.push({ args, input })
     const line = args.join(' ')
-    if (/^api -X POST repos\/o\/r\/git\/(blobs|trees|commits)/.test(line)) return JSON.stringify({ sha: `${'s'.repeat(39)}${++n % 10}` })
+    if (/^api -X POST repos\/o\/r\/git\/(blobs|trees|commits)/.test(line)) return JSON.stringify({ sha: `${'5'.repeat(39)}${++n % 10}` })
     if (line.startsWith('api -X POST repos/o/r/git/refs')) { const body = JSON.parse(input); refs.set(body.ref, body.sha); return '{}' }
     if (line.startsWith('workflow run')) {
       const ref = args[args.indexOf('-f', args.indexOf('-f') + 1) + 1].slice(4)
@@ -67,12 +67,28 @@ test('App writes are queued and published in one batch before the next GitHub ca
   assert.deepEqual(dispatch.args.slice(0, 5), [ 'workflow', 'run', 'publish.yml', '-R', 'p/ff' ])
   assert.ok(dispatch.args.includes('repo=o/r'))
   assert.match(dispatch.args.find((a) => a.startsWith('ref=')), /^ref=refs\/factory-foreman\/publish\/batch-\d+\/batch$/)
-  // The batch commit has no parent, so no branch carries it.
-  assert.deepEqual(JSON.parse(calls.find((c) => /git\/commits/.test(c.args.join(' '))).input).parents, [])
+  // The batch is a blob kept by a ref: no tree or commit is made under the developer's login.
+  assert.ok(!calls.some((c) => /git\/(trees|commits)/.test(c.args.join(' '))))
+  const blob = calls.find((c) => /git\/blobs/.test(c.args.join(' ')))
+  const ref = JSON.parse(calls.find((c) => /git\/refs/.test(c.args.join(' '))).input)
+  assert.match(ref.ref, /^refs\/factory-foreman\/publish\/batch-\d+\/batch$/)
+  assert.equal(`sha=${ref.sha}`, dispatch.args.find((a) => a.startsWith('sha=')))
+  assert.ok(blob)
   assert.deepEqual(calls.at(-1).args, [ 'issue', 'view', '7', '-R', 'o/r', '--json', 'number,title,body,url,state' ])
   // The developer's own writes go straight out.
   await gh.comment(7, 'mine', 'user')
   assert.deepEqual(JSON.parse(calls.at(-1).input), { body: 'mine' })
+})
+
+test('media goes out in the same batch as the record that links it; asking whether it\'s stored publishes nothing', async () => {
+  const { calls, gh } = publisherWorld()
+  const C = 'c'.repeat(40)
+  gh.storeMedia(7, { commit: C, date: '2026-12-09T00:00:00Z', files: [ { path: 'design/AC-1.png', blob: 'b'.repeat(40) } ] })
+  await gh.comment(7, 'links it', 'app')
+  assert.equal(await gh.mediaStored(7, C), false)
+  assert.equal(batches(calls).length, 0)
+  await gh.flush()
+  assert.deepEqual(batches(calls).map((b) => b.ops.map((o) => o.op)), [ [ 'store-media', 'comment' ] ])
 })
 
 test('a new artifact publishes at once and returns its number; flush sends what\'s left', async () => {
@@ -154,7 +170,7 @@ test('the publish workflow takes only the four writes, each with its own fields,
 })
 
 // gh as the App inside the workflow, for publishRun.
-function appWorld({ published = false, permission = 'write', at = 'a'.repeat(40), ops = [ { op: 'set-body', issue: 7, body: 'b' }, { op: 'create-artifact', issue: 7, name: 'Shape', body: 's' }, { op: 'comment', issue: 7, body: 'c' } ], failOn = null } = {}) {
+function appWorld({ published = false, permission = 'write', at = 'a'.repeat(40), type = 'blob', made = null, ops = [ { op: 'set-body', issue: 7, body: 'b' }, { op: 'create-artifact', issue: 7, name: 'Shape', body: 's' }, { op: 'comment', issue: 7, body: 'c' } ], failOn = null } = {}) {
   const calls = []
   const run = async (args, { input } = {}) => {
     calls.push({ args, input })
@@ -162,9 +178,9 @@ function appWorld({ published = false, permission = 'write', at = 'a'.repeat(40)
     if (failOn && line.startsWith(failOn)) throw Object.assign(new Error('gh failed'), { stderr: 'HTTP 403: Resource not accessible by integration' })
     if (line.includes('/collaborators/')) return `${permission}\n`
     if (line.startsWith('api repos/o/r/git/ref/factory-foreman/publish/abcdef12-34/result')) { if (published) return '{}'; throw Object.assign(new Error('gh failed'), { stderr: 'gh: Not Found (HTTP 404)' }) }
-    if (line.startsWith('api repos/o/r/git/ref/')) return JSON.stringify({ object: { sha: at } })
-    if (line.startsWith('api repos/o/r/contents/batch.json')) return 'blobsha\n'
-    if (line.startsWith('api repos/o/r/git/blobs/blobsha')) return Buffer.from(JSON.stringify({ version: 1, repo: 'o/r', ops })).toString('base64')
+    if (line.startsWith('api repos/o/r/git/ref/')) return JSON.stringify({ object: { sha: at, type } })
+    if (line.startsWith(`api repos/o/r/git/blobs/${'a'.repeat(40)}`)) return Buffer.from(JSON.stringify({ version: 1, repo: 'o/r', ops })).toString('base64')
+    if (made && line.startsWith('api -X POST repos/o/r/git/commits') && JSON.parse(input).message.startsWith('factory-foreman media')) return JSON.stringify({ sha: made })
     if (line.startsWith('issue artifact create')) return 'https://github.com/o/r/issues/7/artifacts/12\n'
     if (line.startsWith('api -X POST repos/o/r/issues/7/comments')) return JSON.stringify({ id: 5, html_url: 'u' })
     if (/^api -X POST repos\/o\/r\/git\//.test(line)) return JSON.stringify({ sha: 'r'.repeat(40) })
@@ -181,13 +197,47 @@ test('the workflow makes the batch\'s writes as its own login and stores the res
   assert.ok(calls.some((c) => c.args.join(' ') === 'api repos/o/r/collaborators/ana/permission --jq .permission'))
   const ref = JSON.parse(calls.at(-1).input)
   assert.equal(ref.ref, 'refs/factory-foreman/publish/abcdef12-34/result')
-  assert.deepEqual(JSON.parse(calls.find((c) => /git\/commits/.test(c.args.join(' '))).input).parents, [ 'a'.repeat(40) ])
+  assert.deepEqual(JSON.parse(calls.find((c) => /git\/commits/.test(c.args.join(' '))).input).parents, [])
+})
+
+test('store-media makes the commit the CLI built, as the App, from the uploaded blobs, and keeps it by its ref', async () => {
+  const C = 'c'.repeat(40)
+  const op = { op: 'store-media', issue: 7, commit: C, date: '2026-12-09T00:00:00Z', files: [ { path: 'design/AC-1.png', blob: 'b'.repeat(40) } ] }
+  const { calls, run, env } = appWorld({ ops: [ op, { op: 'comment', issue: 7, body: 'c' } ], made: C })
+  const out = await publishRun({ env, run, log: () => {} })
+  assert.deepEqual(out.results[0], { op: 'store-media', commit: C })
+  const posts = calls.filter((c) => c.args[1] === '-X').map((c) => [ c.args[3], c.input && JSON.parse(c.input) ])
+  assert.deepEqual(posts[0], [ 'repos/o/r/git/trees', { tree: [ { path: 'design/AC-1.png', mode: '100644', type: 'blob', sha: 'b'.repeat(40) } ] } ])
+  const who = { name: 'my-factory-foreman[bot]', email: '354154416+my-factory-foreman[bot]@users.noreply.github.com', date: op.date }
+  assert.deepEqual(posts[1][1], { message: 'factory-foreman media for #7\n', tree: 'r'.repeat(40), parents: [], author: who, committer: who })
+  assert.deepEqual(posts[2][1], { ref: `refs/factory-foreman/media/7/${C}`, sha: C })
+  // A ref already there is fine only if it holds this commit.
+  const taken = appWorld({ ops: [ op ], made: C })
+  taken.run = ((inner) => async (args, o) => { const line = args.join(' '); if (line.startsWith('api -X POST repos/o/r/git/refs') && JSON.parse(o.input).ref.includes('/media/')) throw Object.assign(new Error('gh failed'), { stderr: 'HTTP 422: Reference already exists' }); return inner(args, o) })(taken.run)
+  await assert.rejects(publishRun({ env: taken.env, run: taken.run, log: () => {} }), /already points at aaaaaaaaaaaa/)
+  // A commit that comes out different is never kept, and the batch stops there.
+  const other = appWorld({ ops: [ op, { op: 'comment', issue: 7, body: 'c' } ], made: 'd'.repeat(40) })
+  await assert.rejects(publishRun({ env: other.env, run: other.run, log: () => {} }), /came out as dddddddddddd, not cccccccccccc/)
+  assert.ok(!other.calls.some((c) => /media\/7|issues\/7\/comments/.test(c.input ?? c.args.join(' '))))
+})
+
+test('a batch refuses a bad store-media write before anything is made', async () => {
+  const { checkBatch } = await import('../src/github/publish.mjs')
+  const good = { op: 'store-media', issue: 7, commit: 'c'.repeat(40), date: '2026-12-09T00:00:00Z', files: [ { path: 'design/AC-1.png', blob: 'b'.repeat(40) } ] }
+  assert.ok(checkBatch({ version: 1, repo: 'o/r', ops: [ good ] }, 'o/r'))
+  for (const bad of [
+    { commit: 'abc' }, { date: '2026-12-09T00:00:00.123Z' }, { files: [] },
+    { files: [ { path: '../x', blob: 'b'.repeat(40) } ] }, { files: [ { path: 'a/../b', blob: 'b'.repeat(40) } ] }, { files: [ { path: '/a', blob: 'b'.repeat(40) } ] },
+    { files: [ { path: 'a', blob: 'b'.repeat(40) }, { path: 'a', blob: 'c'.repeat(40) } ] }, { files: [ { path: 'a', blob: 'b'.repeat(40) }, { path: 'a/b', blob: 'c'.repeat(40) } ] },
+    { files: [ { path: 'a', blob: 'x' } ] }, { files: [ { path: 'a', blob: 'b'.repeat(40), mode: '100755' } ] },
+  ]) assert.throws(() => checkBatch({ version: 1, repo: 'o/r', ops: [ { ...good, ...bad } ] }, 'o/r'), /bad (commit|date|files)/, JSON.stringify(bad))
 })
 
 test('the workflow refuses a dispatcher who can\'t write, a moved ref, bad inputs and a bad batch, before writing', async () => {
   for (const [ world, env, why ] of [
     [ appWorld({ permission: 'read' }), {}, /@ana can't write to o\/r \(read\)/ ],
-    [ appWorld({ at: 'b'.repeat(40) }), {}, /is at bbbbbbbbbbbb, not aaaaaaaaaaaa/ ],
+    [ appWorld({ at: 'b'.repeat(40) }), {}, /is at blob bbbbbbbbbbbb, not blob aaaaaaaaaaaa/ ],
+    [ appWorld({ type: 'commit' }), {}, /is at commit aaaaaaaaaaaa, not blob/ ],
     [ appWorld(), { REF: 'refs/heads/main' }, /REF isn't/ ],
     [ appWorld(), { SHA: 'abc' }, /SHA isn't/ ],
     [ appWorld(), { ACTOR: 'a b' }, /ACTOR isn't/ ],
