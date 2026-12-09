@@ -7,6 +7,11 @@ anything specific to a repo comes from its `factory-foreman.config.json` and its
 **Status: phase 2 (alpha).** Shape and Design checkpoints, reviews, amendments,
 capture and the approve guard work; slices and verify arrive in later phases.
 
+Install it in Claude Code (2.1.275 or later) as a plugin, which brings the CLI,
+the hooks, the skill and the reviewer agents:
+
+    /plugin install factory-foreman --marketplace alexabreu/factory-foreman
+
 ## Commands
 
 | Command | What it does |

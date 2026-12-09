@@ -42,8 +42,8 @@ can ask the same way.
 
 1. Install the [factory-foreman App](docs/github-app.md#installing-it-on-a-repo) on the repo. Publishing also needs
    write access to this repo ([why](docs/github-app.md#running-the-publisher)).
-2. Install the factory-foreman plugin in Claude Code, from this repo's marketplace (`/plugin marketplace add
-   alexabreu/factory-foreman`, then `/plugin install factory-foreman@factory-foreman`). It brings the CLI, the
+2. Install the factory-foreman plugin in Claude Code (2.1.275 or later):
+   `/plugin install factory-foreman --marketplace alexabreu/factory-foreman`. It brings the CLI, the
    approve and capture hooks, the skill and the reviewer agents, and checks your setup when a session starts. A
    double-click setup file that does this for Claude Code and Codex is on its way. Sign in to `gh`.
 3. Add `factory-foreman.config.json` to the repo (see [packages/core/README.md](packages/core/README.md#slices) for

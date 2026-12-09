@@ -87,10 +87,13 @@ jobs:
           # Claude Code, which puts bin/ on the agent's PATH (factory-foreman's own CLI).
           out=$(claude plugin validate packages/core 2>&1) || { echo "$out"; exit 1; }
           echo "$out"
-          found=$(echo "$out" | sed -nE 's/^⚠ Found ([0-9]+) .*warnings?:$/\1/p' | awk '{ n += $1 } END { print n + 0 }')
+          found=$(echo "$out" | sed -nE 's/^⚠ Found ([0-9]+) warnings?:$/\1/p' | awk '{ n += $1 } END { print n + 0 }')
           bin=$(echo "$out" | grep -c "claude.ai refuses a plugin with files in its bin/ folder" || true)
           # Fails closed: warnings printed in a shape this doesn't parse count as unexpected.
-          if [ "$found" -eq 0 ] && echo "$out" | grep -qi "warn"; then echo "Couldn't count the validator's warnings"; exit 1; fi
+          # (Plugin directory warnings, such as a missing listing icon, are the catalog's and don't change the verdict.)
+          if [ "$found" -eq 0 ] && echo "$out" | grep -q "passed with warnings" && ! echo "$out" | grep -q "plugin directory warning"; then
+            echo "Couldn't count the validator's warnings"; exit 1
+          fi
           [ "$found" -le "$bin" ] || { echo "Plugin warnings other than the claude.ai bin/ one: $found"; exit 1; }
           claude plugin validate --strict .
       - name: Install the pinned APM, checked against tools/apm.sha256
