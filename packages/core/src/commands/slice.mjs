@@ -292,7 +292,7 @@ async function tests(ctx, { positionals, flags, argv = [] }) {
     if (how.describe) return how.describe
   }
 
-  await git(ctx, [ 'push', '--quiet', ...(replacing ? [ `--force-with-lease=refs/heads/${slice.branch}:${slice.tests.commit}` ] : []), 'origin', `HEAD:refs/heads/${slice.branch}` ], `Pushing ${slice.branch}`)
+  await git(ctx, [ 'push', '--quiet', ...(replacing ? [ `--force-with-lease=refs/heads/${slice.branch}:${slice.tests.commit}` ] : []), 'origin', `${tip}:refs/heads/${slice.branch}` ], `Pushing ${slice.branch}`)
   const frozen = { commit: tip, ...(replacing ? { replaced: [ ...(slice.tests.replaced ?? []), { commit: slice.tests.commit, via: how.channel ? `relayed:${how.channel}` : how.via, ...(how.channel ? { ref: how.ref, tappedAt: how.tappedAt } : {}) } ] } : {}), files: Object.fromEntries(testFiles.map((f) => [ f, sha256(contents[f]) ])), show: Object.fromEntries(showFiles.map((f) => [ f, sha256(contents[f]) ])) }
   const updated = writeSlice(ctx.stateDir(), { ...slice, tests: frozen })
   await postSliceRecord(github, { issue: n, slice: updated, text: `**AC tests ${replacing ? `replaced** for slice ${s} (were ${short(slice.tests.commit)}), frozen` : 'frozen** for slice ' + s} at ${short(tip)}: ${testFiles.length} test file(s) covering ${plan.acs.join(', ')}${showFiles.length ? `, ${showFiles.length} show script(s)` : ''}. Each fails at base ${short(slice.base.sha)} for the right reason (${[ ...new Set(gate.base.map((b) => b.kind)) ].join(', ')}).` })

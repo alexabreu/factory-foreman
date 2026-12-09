@@ -52,7 +52,14 @@ function userConfig(env) {
 }
 // Channel names that would read as another way of confirming are reserved.
 export const RESERVED = new Set([ 'terminal', 'chat', 'claude-code-ask', 'relayed' ])
-export const relayChannels = (env) => { const list = userConfig(env).config?.approvals?.relay; return Array.isArray(list) ? list.filter((c) => typeof c === 'string' && /^[\w-]{1,40}$/.test(c) && !RESERVED.has(c)) : [] }
+// Replacing frozen tests came after the first opt-in, so it has its own list:
+// a channel turned on before then still approves and merges, but doesn't replace.
+export const relayChannels = (env, action = 'approve') => {
+  const approvals = userConfig(env).config?.approvals
+  const named = (list) => (Array.isArray(list) ? list.filter((c) => typeof c === 'string' && /^[\w-]{1,40}$/.test(c) && !RESERVED.has(c)) : [])
+  const on = named(approvals?.relay)
+  return action === 'replace' ? on.filter((c) => named(approvals?.relayReplace).includes(c)) : on
+}
 const NOT_ON = (channel, env) => `Approvals relayed from ${channel} aren't turned on${userConfig(env).why ? ` (${userConfig(env).why})` : ''}. Only the person turns them on, in their own settings; ask them. Don't create or change that file yourself.`
 // When the person tapped, as the relay reported it: a UTC time to the second, not in the future.
 const TAPPED = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?Z$/
@@ -69,6 +76,7 @@ function relayed(ctx, { flags, action, expect, actor }) {
   const shown = /^(approve|merge|replace):([0-9a-f]{7,64})$/i.exec(typeof flags.expect === 'string' ? flags.expect : '')
   if (!shown) throw new Refusal('Pass --expect <approve|merge|replace>:<what the person was shown> (the version\'s hash or the head commit, at least 7 characters).')
   if (shown[1].toLowerCase() !== action) throw new Refusal(`The person was asked to ${shown[1]}, not to ${action}. Ask them about this.`)
+  if (!relayChannels(ctx.env, action).includes(m[1])) throw new Refusal(`The person turned on ${m[1]} before it covered replacing frozen tests. Ask them to run factory-foreman relay on ${m[1]} in their own terminal again, or to replace the tests there.`)
   if (!String(expect).toLowerCase().startsWith(shown[2].toLowerCase())) throw new Refusal(`What the person was shown (${shown[2]}) isn't what this would ${action} now (${String(expect).slice(0, 12)}). Show them the current one and ask again.`)
   if (typeof flags.as !== 'string' || flags.as.replace(/^@/, '').toLowerCase() !== String(actor).toLowerCase()) throw new Refusal(`Pass --as with who the person was told would ${action}; it's @${actor} here.`)
   return { via: 'relayed', channel: m[1], ref: m[2], tappedAt: new Date(tapped).toISOString() }
@@ -96,7 +104,7 @@ export function confirmPath(ctx, flags) {
 export function requireTerminal(ctx, flags, what) {
   if (confirmPath(ctx, flags) !== 'terminal') return
   const blocked = agentShell({ env: ctx.env, isTTY: ctx.isTTY })
-  if (blocked) throw new Refusal(`${what} must be confirmed by a person: in their own terminal, or in a Claude Code chat where the harness asks them. Here ${blocked}.`)
+  if (blocked) throw new Refusal(`${what} must be confirmed by a person: in their own terminal, in a Claude Code chat where the harness asks them, or by a card they tap with relayed approvals on. Here ${blocked}.`)
 }
 
 // The command's own words, without the hook's --ask-ticket.
