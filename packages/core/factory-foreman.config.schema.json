@@ -34,15 +34,13 @@
     "stackDepth": { "type": "integer", "minimum": 1 },
     "exportPackages": { "enum": ["link", "clone"], "description": "How the AC gate and evidence exports get node_modules: link (default) or clone, for a dev server that serves only files under its root." },
     "sharedFiles": { "$ref": "#/$defs/globs" },
-    "publicEntries": { "$ref": "#/$defs/globs" },
     "reviewers": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "shape": { "$ref": "#/$defs/names" },
         "design": { "$ref": "#/$defs/names" },
-        "slice": { "$ref": "#/$defs/names" },
-        "verify": { "$ref": "#/$defs/names" }
+        "slice": { "$ref": "#/$defs/names" }
       }
     },
     "secondOpinion": {
@@ -128,11 +126,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "slice": { "type": "array", "items": { "$ref": "#/$defs/check" } },
-            "verify": { "const": "ci" }
+            "slice": { "type": "array", "items": { "$ref": "#/$defs/check" } }
           }
-        },
-        "plugins": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        }
       }
     },
     "evidence": {
@@ -157,15 +153,6 @@
           }
         }
       ]
-    },
-    "specSnapshot": { "type": ["string", "null"] },
-    "labels": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "tracked": { "type": "string", "minLength": 1 },
-        "light": { "type": "string", "minLength": 1 }
-      }
     },
     "evals": {
       "type": "object",
