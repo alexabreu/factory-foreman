@@ -1,19 +1,69 @@
 # factory-foreman
 
-Keeps the shaping, decisions and reviews from your own agent sessions on the GitHub issue and its pull requests.
-A feature moves through checkpoints (shape, design, slices, verify), each with an approval, a diff against the
-last version and test evidence. It works from Claude Code, Codex and VS Code.
+factory-foreman keeps the decisions from your agent sessions on the GitHub issue they're about. You work with
+your agent in Claude Code or Codex as usual. The agent runs factory-foreman to move a feature through checkpoints:
+a **Shape** (what and for whom), a **Design** (how, and in which slices), then one stacked pull request per
+**slice**. Each checkpoint is reviewed by agent reviewers, posted to the issue as a new version with its diff, and
+approved by a person.
 
-**Status: phase 0.** Nothing here is usable yet. This phase sets up the workspace and answers the open
-questions in [docs/spikes.md](docs/spikes.md).
+Everything a reviewer needs is on GitHub: the versions and their changelog, the decisions and why they were made,
+wireframes, and for each slice the tests that failed before it and pass after it, with screenshots.
 
-## Install
+**Status: alpha.** Shape, Design, slices, reviews, wireframes, evidence and the GitHub App publisher work, and are
+being tried on a real Flight Components feature. Alpha tags exist (`v0.1.0-alpha.*`); there's no release yet.
 
-The package will install from this repository by tag. No tag exists yet; the first one will look like this:
+## How it fits together
 
-```json
-"factory-foreman": "github:alexabreu/factory-foreman#v0.1.0&path:/packages/core"
+```mermaid
+flowchart LR
+  person([Person]) -- talks to --> agent[Agent in Claude Code or Codex]
+  agent -- runs --> cli[factory-foreman CLI]
+  hooks[Hooks: approve guard, capture] -. watch .-> agent
+  cli -- "your gh login: branches, PRs, approvals,<br/>batch uploads" --> gh[(GitHub repo)]
+  cli -- "dispatch (repo, ref, sha)" --> pub[Publish workflow<br/>in this repo]
+  pub -- "as the App: issue body, artifacts,<br/>comments, media" --> gh
 ```
+
+- **The CLI** (`packages/core`) holds the stage order and every rule. The agent runs it; you don't type commands.
+- **The skill, reviewer agents and hooks** (`packages/core/apm`) teach the agent the workflow and guard approvals.
+- **The GitHub App** posts the factory's records and artifacts under its own name. Branches, pull requests, tags,
+  merges and approvals go out under your login. The App's key never leaves this repo's publish workflow. See [docs/github-app.md](docs/github-app.md).
+
+[docs/architecture.md](docs/architecture.md) has the full picture with diagrams.
+
+## Approving
+
+Approving a Shape or Design, merging a slice, or replacing a slice's frozen tests is always a person's step. In
+Claude Code, the agent runs the command and Claude Code asks you in its own permission prompt; your **Allow** is
+the approval, and it's posted under your GitHub login. In Codex, approvals run in your own terminal until Codex
+can ask the same way.
+
+## Using it
+
+Setup is being reduced to one install of a plugin. Until that ships:
+
+1. Install the [factory-foreman App](docs/github-app.md#installing-it-on-a-repo) on the repo. Publishing also needs
+   write access to this repo ([why](docs/github-app.md#running-the-publisher)).
+2. Put the CLI on your PATH from a clone of this repo (`packages/core/src/cli.mjs` is the `factory-foreman`
+   binary), and sign in to `gh`.
+3. Add `factory-foreman.config.json` to the repo (see [packages/core/README.md](packages/core/README.md#slices) for
+   the test and preview settings) and deploy the skill, agents and hooks with [APM](https://github.com/microsoft/apm)
+   from `packages/core/apm`.
+4. For wireframes and show scripts, install [agent-browser](https://github.com/vercel-labs/agent-browser).
+
+Then ask your agent to start on an issue. [packages/core/README.md](packages/core/README.md) is the full reference:
+every command, the config, hooks, the AC gate, evidence and known limitations.
+
+## Docs
+
+| Doc | What it's for |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | How it's built today, with diagrams |
+| [docs/github-app.md](docs/github-app.md) | The App: what it writes, its permissions, the publisher, installing it |
+| [packages/core/README.md](packages/core/README.md) | The CLI reference |
+| [docs/decisions.md](docs/decisions.md) | Every decision, with its source |
+| [docs/thin-runner.md](docs/thin-runner.md) | The plan for the next version (M1 to M4), paused while the prototype runs a real feature (D59) |
+| [docs/spikes.md](docs/spikes.md) | Spike results, and how to re-run them from `tools/spikes` |
 
 ## Working on it
 
@@ -24,5 +74,6 @@ pnpm install
 pnpm check        # lint and every package's tests
 ```
 
-`packages/core` is the package. `fixtures/sample-target` is a small Vite app that the tests and spikes run
-against. `tools/` holds maintainer scripts that don't ship.
+`packages/core` is the CLI, skill, agents and hooks. `packages/evidence-playwright` is an optional evidence provider
+that records videos of the AC tests. `fixtures/sample-target` is a small Vite app for spikes and manual runs.
+`tools/spikes` holds the spike scripts, which don't ship.

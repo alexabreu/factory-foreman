@@ -1,0 +1,235 @@
+# Architecture
+
+How factory-foreman is built today. The plan for the next version is [thin-runner.md](thin-runner.md); decisions
+and their sources are in [decisions.md](decisions.md), cited here as Dn.
+
+## The parts
+
+There's no server and no long-running process (D4). The harness is the loop; factory-foreman is a CLI the agent
+runs, plus a skill, reviewer agents and hooks that shape what the agent does.
+
+```mermaid
+flowchart TB
+  subgraph machine["Developer's machine"]
+    person([Person])
+    harness["Harness: Claude Code or Codex<br/>(agent, subagents, permission prompt)"]
+    skill["Skill and reviewer agents<br/>packages/core/apm/.apm"]
+    hooks["Hooks<br/>approve guard, capture"]
+    cli["factory-foreman CLI<br/>packages/core/src"]
+    state[(".factory-foreman/&lt;issue&gt;/<br/>drafts, notes, reviews")]
+  end
+  subgraph publisher["alexabreu/factory-foreman"]
+    wf["publish.yml<br/>environment factory-foreman-publish<br/>holds the App key"]
+  end
+  subgraph target["Target repo on GitHub"]
+    issue["Issue: body, artifacts, comments"]
+    prs["Slice branches and PRs"]
+    refs["Hidden refs:<br/>publish batches, media"]
+  end
+  person <--> harness
+  skill --> harness
+  hooks -. PreToolUse, Stop, PreCompact, SessionEnd .-> harness
+  harness -- runs --> cli
+  cli <--> state
+  cli -- "person's gh login: branches, PRs,<br/>tags, merges, approvals" --> prs
+  cli -- "person's gh login: approvals" --> issue
+  cli -- "person's gh login: batch and media blobs" --> refs
+  cli -- "dispatch (repo, ref, sha)" --> wf
+  wf -- "App token, target repo only" --> issue
+  wf -- "slice records" --> prs
+  wf --> refs
+```
+
+| Part | Job | Where |
+| --- | --- | --- |
+| CLI | Stage order, structure checks, reviews, the AC gate, every GitHub read and write | `packages/core/src` |
+| Skill | Tells the agent the stages, when to run which command, and how to change course | `packages/core/apm/.apm/skills/factory-foreman` |
+| Reviewer agents | Six personas the review briefs name: test-verification-engineer, software-architect, ux-designer, code-reviewer, product-engineer, principal-engineer | `packages/core/apm/.apm/agents` |
+| Approve guard hook | Denies an agent approving, merging or writing records on its own; turns an approve command into the harness's permission prompt | `packages/core/apm/guard/approve-guard.mjs`, `approve-ask.mjs` |
+| Capture hook | Pulls the person's decisions out of the session transcript as notes to confirm | `packages/core/apm/guard/capture-hook.mjs`, `src/capture/extract.mjs` |
+| Publish workflow | The only place the App's key is used; makes the App's writes | `.github/workflows/publish.yml`, `src/github/publish-run.mjs` |
+| Evidence providers | Screenshots of show scripts (built in), videos of the AC tests (optional package) | `src/evidence`, `packages/evidence-playwright` |
+
+APM deploys the skill, agents and hooks into each harness's own format today. A plugin installed once per person
+is being built to replace that for the hooks; APM keeps pinning the skill and agents.
+
+## One feature, end to end
+
+```mermaid
+sequenceDiagram
+  actor P as Person
+  participant A as Agent
+  participant C as CLI
+  participant R as Reviewer subagents
+  participant G as GitHub
+  P->>A: Work on issue #n
+  A->>C: draft shape
+  C-->>A: brief, notes since last version
+  A->>C: review shape
+  C-->>A: one brief per reviewer
+  A->>R: briefs
+  R-->>A: findings
+  A->>C: review save (every finding settled)
+  A->>C: checkpoint shape
+  C->>G: as the App: Shape vN, Changelog, Decisions, issue body, record
+  A->>C: approve shape vN
+  C-->>P: Allow? (harness permission prompt)
+  P->>C: Allow
+  C->>G: as the person: approval record
+  Note over A,C: Design follows the same loop, plus wireframes
+  A->>C: slice open 1, slice tests 1 --save
+  A->>A: build the slice
+  A->>C: slice review 1, slice review save 1, slice iterate
+  C->>G: as the person: push and tag. As the App: iteration comment with evidence
+  A->>C: approve slice 1
+  C-->>P: Allow?
+  P->>C: Allow
+  C->>G: as the person: slice approval, and the merge if CI is already green
+```
+
+1. **Shape** says what the feature must do: a lead, the problem, who it's for, what's out of scope, and a table of
+   acceptance criteria (AC-1, AC-2…), each marked visual or not. **Design** says how: the approach, contracts
+   (each with the test ids the UI will expose), what a reviewer sees for each visual AC, wireframes, and the
+   numbered slices with the ACs and files each one owns. `src/steps/structure.mjs` checks both before posting.
+2. **Review.** `review` writes one brief per configured reviewer, plus a second opinion from the other vendor's
+   model for the steps that ask for it. The agent runs them as subagents and settles every finding (accepted,
+   changed, or overruled with a reason). A draft gets at most two rounds per version by default (`review.maxRounds`); the second re-briefs only
+   the reviewers whose findings changed it. `checkpoint` refuses a draft whose saved review doesn't match it.
+3. **Checkpoint** posts the draft as the next version. **Amend** changes an approved version: minor (criteria, contracts, visual behaviors,
+   slices and wireframes unchanged; keeps the approval) or material (a new version that needs approval, naming the slices it affects).
+4. **Slices.** Each slice gets its own branch, `factory-foreman/<n>-slice-<k>`, with a draft PR stacked on the
+   slice below. Its acceptance tests are written first, from the Shape and Design only, and frozen. `slice
+   iterate` refuses unless the frozen tests are unchanged, the diff stays inside the slice's files (plus
+   `sharedFiles`) and line budget, the review is saved, the configured checks pass, the AC gate passes, every show
+   script replays and every evidence provider succeeds. If CI isn't green yet when the person approves a slice, they
+   merge it later with `slice merge`, with another Allow.
+
+## The AC gate
+
+`src/slices/gate.mjs` proves a slice's tests fail before it and pass after it. It checks out the slice's base and
+head into temporary folders outside the repo (reading `.git` only), links `node_modules` (or clones it, with
+`exportPackages: "clone"`), copies in the frozen
+tests and runs the repo's own runner on them, reading JUnit reports.
+
+```mermaid
+flowchart LR
+  base["Base checkout<br/>+ frozen tests"] --> run1[Run each test file alone]
+  run1 --> why{"Why did it fail?"}
+  why -- "assertion" --> ok1[OK]
+  why -- "imports a file the slice adds" --> ok1
+  why -- "waits for a test id the contract adds" --> ok1
+  why -- "passed, skipped or anything else" --> no1[Refused]
+  head["Head checkout<br/>+ frozen tests"] --> run2[Run all]
+  run2 --> pass{"Runner exits 0, no test fails or is newly skipped,<br/>every file and owned AC has a passing test?"}
+  pass -- yes --> ok2[OK]
+  pass -- no --> no2[Refused]
+```
+
+The rules a slice is held to are read from the config at the slice's base, so a slice can't loosen them for
+itself.
+
+## Where things live
+
+| What | Where | Written by |
+| --- | --- | --- |
+| Shape, Design, Changelog, Decisions | Issue artifacts, a new version per checkpoint | The App |
+| Status, changelog lines, decision count | The issue body, between `<!-- factory-foreman:… -->` markers | The App |
+| Checkpoint and slice records | Hidden JSON in comments on the issue and slice PRs | The App |
+| Approvals | Hidden JSON in comments | The person's own `gh` login |
+| Slice branches, PRs, iteration tags, merges | The target repo | The person's own `gh` login |
+| Wireframes and slice evidence | Commits with no parent under `refs/factory-foreman/media/<n>/<commit>` (D66) | The App |
+| Publish batches and results | Blobs and commits under `refs/factory-foreman/publish/<id>/` | Person uploads, App writes the result |
+| Drafts, the notes log, saved reviews, `slices.json`, capture markers | `.factory-foreman/<n>/` in the working tree, ignored by itself | The CLI, locally |
+| Approval tickets | `~/.factory-foreman/asks`, one-time, 10 minutes | The CLI, locally |
+
+**GitHub is the shared truth; local state is per checkout.** A checkpoint record (`src/issue/records.mjs`) or slice
+record (`src/slices/state.mjs`) counts only if the App posted it, and an approval only if the person it names posted it, has write access, and
+never edited the comment. `slices.json` is a cache of the App's latest record on each slice PR, never read back as
+truth. Everything else under `.factory-foreman/` is the person's working copy and is lost with the checkout.
+
+## Publishing as the App
+
+```mermaid
+sequenceDiagram
+  participant C as CLI (person's gh login)
+  participant T as Target repo
+  participant W as publish.yml (factory-foreman repo)
+  C->>C: queue writes (body, comments, artifacts, media)
+  C->>T: upload batch as a raw blob, kept by a publish ref
+  C->>W: workflow_dispatch(repo, ref, sha)
+  W->>W: mint App token for the target repo only
+  W->>T: check the dispatcher can write, the ref is a blob at sha, and it wasn't published before
+  W->>T: make the writes as the App
+  W->>T: store results under the batch's result ref
+  C->>T: read the result
+```
+
+A batch holds up to 50 writes of five kinds: issue body, comment, create artifact, edit artifact and store media
+(`src/github/publish.mjs`). Each batch is one workflow run, about a minute, so a checkpoint takes several minutes.
+Details, permissions and setup are in [github-app.md](github-app.md).
+
+## Approvals
+
+Approving a Shape or Design, merging a slice and replacing a slice's frozen tests are a person's steps (D67).
+
+```mermaid
+sequenceDiagram
+  actor P as Person
+  participant A as Agent
+  participant X as Claude Code
+  participant H as Approve hook
+  participant C as CLI
+  A->>X: Bash: factory-foreman approve shape v2
+  X->>H: PreToolUse
+  H->>C: describe it (CLI on PATH, never the repo's copy)
+  C->>C: write a one-time ticket, bound to this command, 10 minutes
+  H-->>X: ask, with the command rewritten to carry the ticket
+  X-->>P: "Approve Shape v2: AC-1…" Allow?
+  P->>X: Allow
+  X->>C: run the rewritten command
+  C->>C: use up the ticket, refuse if anything changed
+  C->>C: post the approval under P's login, via claude-code-ask
+```
+
+The guard denies the other routes it can see: `gh pr review`, `gh pr merge`, API writes of reviews and merges,
+and hand-written records. It stops an honest agent's mistakes; an agent determined to get around it runs as the
+person and could. Modes that don't ask a person (headless, `bypassPermissions`, `dontAsk`) refuse approvals. Codex
+hooks can't ask yet, so in Codex approvals run in the person's terminal.
+
+**Decided, not built yet:** the App merges slices after the person's Allow (D44), instead of the
+CLI merging with the person's login and restacking the slices above itself (`commands/slice.mjs`).
+
+## Capture
+
+The capture hook runs on `Stop`, `PreCompact` and `SessionEnd`. It reads only what's new in the transcript, keeps
+only the person's turns as sources (the agent's turns are context), and asks a small model for decisions, rejected
+options and questions. They land in the issue's local log (`.factory-foreman/<n>/log.jsonl`) unconfirmed; the person keeps, edits or
+drops each one. The next checkpoint posts kept decisions and rejected options to the Decisions artifact and kept questions to its
+Changelog entry. A session with no person in it (headless, CI)
+captures nothing.
+
+## Source map
+
+| Folder | What's in it |
+| --- | --- |
+| `src/cli.mjs`, `src/args.mjs` | The command table, argument parsing, flushing queued App writes on exit |
+| `src/commands/` | The commands: note, draft, wireframes, review, checkpoint and amend (`checkpoint.mjs`), approve, slice, status |
+| `src/steps/structure.mjs` | Parsing and checking Shape and Design drafts |
+| `src/review/` | Reviewer briefs, settlements, review rounds |
+| `src/issue/` | Records and trust, issue body sections, the Decisions artifact |
+| `src/slices/` | Slice plan, state, the AC gate, light checks, show-script replay |
+| `src/evidence/` | Evidence provider loading and the built-in agent-browser provider |
+| `src/media/` | Building and publishing media commits |
+| `src/github/` | The `gh` client, the publish queue, and the workflow's side (`publish-run.mjs`) |
+| `src/approval/` | Approval tickets |
+| `src/capture/` | Transcript extraction |
+| `src/state/`, `src/config/` | Local state, harness detection, config loading and validation (the schema is `factory-foreman.config.schema.json`) |
+| `src/changelog.mjs`, `src/errors.mjs`, `src/util/` | Version diffs, refusals, git and glob helpers |
+| `apm/` | The APM package: skill, agents, hooks |
+
+## Not built yet
+
+These are decided but not in the code; [thin-runner.md](thin-runner.md) plans them for M1 to M4: provenance per
+step (D8, D9), sync of GitHub comments back into the session (D1), `doctor` (D32), an artifact per slice (D35), the
+whole-feature review and Verification artifact (D2), PRs authored by the App (D31), `gh stack`, and a second
+opinion on every slice (D49).
