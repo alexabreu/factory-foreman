@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test from 'node:test'
 import { checkShowScript, describeStep, replayShowScripts, stepArgs } from '../src/slices/show.mjs'
+import { withinBudget } from '../src/evidence/agent-browser.mjs'
 
 test('a show step targets a test id, or a role and accessible name for fill, click and check', () => {
   assert.deepEqual(stepArgs({ click: 'add' }), [ 'click', '[data-testid="add"]' ])
@@ -68,4 +69,17 @@ test('replay screenshots the page once open and after every step, up to the one 
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('past the screenshot budget, each script keeps its page open and where it ended', () => {
+  const run = (n, failedAt = null) => ({ failed: failedAt ? { step: failedAt } : null, shots: [ { moment: 'open' }, ...Array.from({ length: n }, (_, i) => ({ moment: `step-${i + 1}`, step: i + 1 })) ] })
+  const small = [ run(3), run(2, 2) ]
+  assert.deepEqual(withinBudget(small, 10).keep(small[0]).length, 4)
+  assert.equal(withinBudget(small, 10).dropped, 0)
+  const big = [ run(20), run(5, 3), { failed: { step: 'open' }, shots: [] } ]
+  const { keep, dropped } = withinBudget(big, 10)
+  assert.deepEqual(keep(big[0]).map((s) => s.moment), [ 'open', 'step-20' ])
+  assert.deepEqual(keep(big[1]).map((s) => s.moment), [ 'open', 'step-5' ])
+  assert.deepEqual(keep(big[2]), [])
+  assert.equal(dropped, 27 - 4)
 })
