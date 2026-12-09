@@ -238,10 +238,12 @@ JSON Schema in the package, which the workflow validates against; writing the sc
 **How media gets to the issue and the PR (D66).** The App can't upload native attachments (spikes S2, S6 and the
 8 Dec spike), so media is stored in the repo itself, out of sight:
 
-1. **Storing the files:** the CLI pushes screenshots, recordings and visual deltas with the developer's login as a
-   commit with no parent, kept by the hidden ref `refs/factory-foreman/media/<n>/<commit>` (in
-   `src/assets/publish.mjs`). No branch, tag or release shows it, and it's never merged; the trail records each
-   file's hash and the pinned commit.
+1. **Storing the files:** the CLI makes each set of screenshots, recordings and visual deltas a commit with no
+   parent, authored by the App, locally, so its links are known at once (`src/media/media.mjs`). When it's
+   published, the developer's login uploads the files as raw blobs (no commit, no author) and the App, in the same
+   publish run as the record that links them, makes the same commit, checks its id, and keeps it by the hidden ref
+   `refs/factory-foreman/media/<n>/<commit>`. No branch, tag or release shows it, and it's never merged; the trail
+   records each file's hash and the pinned commit.
 2. **On the issue and the PR:** the slice's issue artifact and the PR body, posted by the App, embed each file by its
    `github.com/<repo>/blob/<commit>/<path>?raw=true` URL. Those render in a public repo signed out and in a private
    repo for signed-in members.
@@ -332,6 +334,10 @@ publish workflow (`packages/core/src/github/publish.mjs`).
 ### Publishing model (decided, D21)
 
 The App's key never touches a developer's machine. Everything the App does runs in one publish workflow.
+
+> **Changed since (D62, D66):** there is no trail branch. The CLI uploads each batch as a raw blob, kept by
+> `refs/factory-foreman/publish/<id>/batch`, and media as raw blobs the App commits; nothing is committed under the
+> developer's name. The steps below are the original plan.
 
 1. **The CLI commits snapshot files** (Shape, Design, ledger events including captured approvals, slice
    records) to the **trail branch** `factory-foreman-trail/<n>`, not the feature branch, so publishing never moves the
@@ -580,7 +586,7 @@ Paths are under `packages/core/` (`src/…` and `apm/…`).
 | `src/slices/show.mjs`, `checks.mjs`, `plan.mjs` | Demos and checks; `plan` gains demo contracts |
 | `src/review/*` (with #12's `feature.mjs`) | Briefs get the evidence bar, synthesis and finding outcomes; rounds get the stop rule |
 | `src/capture/extract.mjs` | Decision capture, extended for provenance |
-| `src/evidence/*`, `src/assets/publish.mjs` | Evidence providers |
+| `src/evidence/*`, `src/media/media.mjs` | Evidence providers |
 | `src/github/gh.mjs` | The GitHub client, used with the person's login (sync, workflow dispatch) |
 | `src/issue/*`, `src/changelog.mjs` | Issue rendering, moving to templates |
 | `src/config/*`, `src/state/local.mjs`, `src/util/*`, CLI shell; `note`, `review`, `wireframes`, `status` | Plumbing and commands |

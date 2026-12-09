@@ -1,12 +1,19 @@
 // Writes as the factory's App, with no App key on the developer's machine (D21, D62).
 //
-// The CLI queues the App's writes (the issue body, comments, issue artifacts) and
-// publishes them in one batch: it stores the batch as a commit with no parent under
-// refs/factory-foreman/publish/<id>/batch in the target repo, with the developer's
-// own login, then dispatches the publish workflow in the publisher repo, which holds
-// the App's key in an environment secret. The workflow checks that whoever
-// dispatched it can write to the target repo, reads the batch at that commit, makes
-// each write as the App, and stores the results next to the batch, under .../result.
+// The CLI queues the App's writes (the issue body, comments, issue artifacts, media)
+// and publishes them in one batch: it uploads the batch to the target repo as a raw
+// blob, kept by refs/factory-foreman/publish/<id>/batch (a blob has no author or
+// commit: the developer's login writes no history), then dispatches the publish
+// workflow in the publisher repo, which holds the App's key in an environment
+// secret. The workflow checks that whoever dispatched it can write to the target
+// repo, reads that blob, makes each write as the App, and stores the results in a
+// commit of its own under .../result.
+//
+// Media (D66): the CLI builds each media commit locally, with the App as author
+// and committer, so its links are known before anything is published. A
+// store-media write uploads nothing itself: the CLI has uploaded the files as raw
+// blobs, and the App makes the same commit from them, checks it has the commit id
+// the CLI expects, and keeps it by refs/factory-foreman/media/<n>/<commit>.
 //
 // One batch per command where it can be: a write whose result the command needs
 // (a new artifact's number) or any other GitHub call publishes what's queued first,
@@ -15,7 +22,8 @@ import { Refusal } from '../errors.mjs'
 
 // The one publisher (D62). Built in, not read from a repo's config: the bot login is what
 // makes records trusted, so a branch mustn't be able to name another one.
-export const PUBLISHER = Object.freeze({ repo: 'alexabreu/factory-foreman', workflow: 'publish.yml', bot: 'my-factory-foreman[bot]' })
+// The author is the bot's own git identity (its user id is 354154416), for media commits.
+export const PUBLISHER = Object.freeze({ repo: 'alexabreu/factory-foreman', workflow: 'publish.yml', bot: 'my-factory-foreman[bot]', author: Object.freeze({ name: 'my-factory-foreman[bot]', email: '354154416+my-factory-foreman[bot]@users.noreply.github.com' }) })
 
 // The writes the workflow makes, and the fields each takes. Nothing else is published.
 export const OPS = Object.freeze({
@@ -23,7 +31,14 @@ export const OPS = Object.freeze({
   comment: [ 'issue', 'body' ],
   'create-artifact': [ 'issue', 'name', 'body' ],
   'edit-artifact': [ 'issue', 'artifact', 'body' ],
+  'store-media': [ 'issue', 'commit', 'date', 'files' ],
 })
+const MAX_MEDIA_FILES = 100
+const SHA1 = /^[0-9a-f]{40}$/
+// A media commit's date, to the second, as the CLI wrote it into the commit.
+const DATE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/
+const MEDIA_PATH = /^[\w-][\w.-]*(\/[\w-][\w.-]*)*$/
+export const mediaMessage = (n) => `factory-foreman media for #${n}`
 export const MAX_OPS = 50
 // How long a command waits for one publish run, queued time included.
 const WATCH_TIMEOUT = 15 * 60_000
@@ -32,6 +47,20 @@ const MAX_BODY = 65_536
 const MAX_ARTIFACT = 1_000_000
 export const REPO = /^[\w.-]+\/[\w.-]+$/
 export const BATCH_REF = /^refs\/factory-foreman\/publish\/([a-z0-9-]{8,64})\/batch$/
+
+// The files of a store-media write: 1 to 100 distinct paths, each a blob id.
+function checkMediaFiles(files) {
+  if (!Array.isArray(files) || !files.length || files.length > MAX_MEDIA_FILES) return false
+  const paths = new Set()
+  for (const f of files) {
+    if (!f || typeof f !== 'object' || Object.keys(f).sort().join() !== 'blob,path') return false
+    if (typeof f.path !== 'string' || !MEDIA_PATH.test(f.path) || f.path.split('/').some((p) => /^\.+$/.test(p)) || paths.has(f.path)) return false
+    if (typeof f.blob !== 'string' || !SHA1.test(f.blob)) return false
+    paths.add(f.path)
+  }
+  // A path can't be both a file and a folder.
+  return ![ ...paths ].some((p) => [ ...paths ].some((q) => q.startsWith(`${p}/`)))
+}
 
 // A batch as the workflow accepts it, or an error saying why not. Used on both sides.
 export function checkBatch(batch, repo) {
@@ -45,11 +74,23 @@ export function checkBatch(batch, repo) {
     if (extra.length) throw new Error(`Write ${i + 1} (${op.op}) has fields it doesn't take: ${extra.join(', ')}.`)
     for (const k of fields) {
       const v = op[k]
-      const ok = k === 'issue' || k === 'artifact' ? Number.isInteger(v) && v > 0 : typeof v === 'string' && v.length > 0 && v.length <= (k === 'name' ? 100 : op.op.endsWith('artifact') ? MAX_ARTIFACT : MAX_BODY)
+      const ok = k === 'issue' || k === 'artifact' ? Number.isInteger(v) && v > 0
+        : k === 'commit' ? typeof v === 'string' && SHA1.test(v)
+          : k === 'date' ? typeof v === 'string' && DATE.test(v)
+            : k === 'files' ? checkMediaFiles(v)
+              : typeof v === 'string' && v.length > 0 && v.length <= (k === 'name' ? 100 : op.op.endsWith('artifact') ? MAX_ARTIFACT : MAX_BODY)
       if (!ok) throw new Error(`Write ${i + 1} (${op.op}) has a bad ${k}.`)
     }
   })
   return batch.ops
+}
+
+// Uploads bytes as a blob of the repo, as this gh login, and returns its id. A
+// blob is only content: it names no author and belongs to no commit.
+export async function uploadBlob(run, repo, bytes) {
+  const out = JSON.parse(await run([ 'api', '-X', 'POST', `repos/${repo}/git/blobs`, '--input', '-' ], { input: JSON.stringify({ content: Buffer.from(bytes).toString('base64'), encoding: 'base64' }) }))
+  if (!SHA1.test(out?.sha ?? '')) throw new Error(`Uploading a blob to ${repo} returned no blob id.`)
+  return out.sha
 }
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 10)}`
@@ -61,12 +102,11 @@ export function publishQueue({ repo, run, publisher = PUBLISHER, newBatchId = ne
   const api = (args, input) => run([ 'api', ...args ], input === undefined ? {} : { input: JSON.stringify(input) })
   const json = async (args, input) => JSON.parse(await api(args, input))
 
+  // The batch as a blob, kept by a ref: no commit, so nothing is written under the developer's name.
   async function store(id, batch) {
-    const blob = await json([ '-X', 'POST', `repos/${repo}/git/blobs`, '--input', '-' ], { content: Buffer.from(JSON.stringify(batch, null, 2)).toString('base64'), encoding: 'base64' })
-    const tree = await json([ '-X', 'POST', `repos/${repo}/git/trees`, '--input', '-' ], { tree: [ { path: 'batch.json', mode: '100644', type: 'blob', sha: blob.sha } ] })
-    const commit = await json([ '-X', 'POST', `repos/${repo}/git/commits`, '--input', '-' ], { message: `factory-foreman publish ${id}`, tree: tree.sha, parents: [] })
-    await json([ '-X', 'POST', `repos/${repo}/git/refs`, '--input', '-' ], { ref: `refs/factory-foreman/publish/${id}/batch`, sha: commit.sha })
-    return commit.sha
+    const blob = await uploadBlob(run, repo, Buffer.from(JSON.stringify(batch, null, 2)))
+    await json([ '-X', 'POST', `repos/${repo}/git/refs`, '--input', '-' ], { ref: `refs/factory-foreman/publish/${id}/batch`, sha: blob })
+    return blob
   }
 
   async function results(id) {

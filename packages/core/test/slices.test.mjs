@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { main } from '../src/cli.mjs'
+import { PUBLISHER } from '../src/github/publish.mjs'
 import { DEFAULTS } from '../src/config/load.mjs'
 import { asserts, classify, parseJUnit } from '../src/slices/gate.mjs'
 import { loadProviders } from '../src/evidence/providers.mjs'
@@ -792,11 +793,12 @@ test('slice iterate publishes evidence under slices/<n>/iter-<k>/ and links it p
   assert.deepEqual(seen, [ 'node run-ac.mjs e2e/AC-1.ac.mjs' ])
   const commit7 = it.iteration.evidence
   assert.ok(commit7)
-  assert.equal(origin('rev-parse', `refs/factory-foreman/media/7/${commit7}`), commit7)
-  assert.equal(origin('ls-tree', '-r', '--name-only', commit7), 'slices/1/iter-1/recorder-run.webm\nslices/1/iter-1/shots-after.png')
-  assert.equal(origin('for-each-ref', 'refs/heads/factory-foreman-assets'), '')
+  // The App stored the commit the CLI made, from blobs the developer uploaded.
+  assert.deepEqual(world.media.get(`7/${commit7}`).files.map((f) => f.path), [ 'slices/1/iter-1/recorder-run.webm', 'slices/1/iter-1/shots-after.png' ])
+  assert.ok(world.log.some((e) => e.op === 'storeMedia' && e.commit === commit7 && e.by === world.botLogin))
+  assert.equal(origin('for-each-ref', 'refs/factory-foreman', 'refs/heads/factory-foreman-assets'), '')
   // Collected from the gate's head checkout ("b"), before it was removed.
-  assert.equal(origin('show', `${commit7}:slices/1/iter-1/recorder-run.webm`), 'video from b')
+  assert.equal(String(await world.as('ana').blob(commit7, 'slices/1/iter-1/recorder-run.webm')), 'video from b')
   const pr = [ ...world.issues.values() ].find((i) => i.pr?.head === 'factory-foreman/7-slice-1')
   const comment = pr.comments.at(-1).body
   assert.match(comment, /\*\*Evidence\*\* \(pinned at [0-9a-f]{7}\)/)
@@ -820,23 +822,41 @@ test('core holds no test framework: no Playwright imports or names in its source
   }
 })
 
-test('each publish is its own parentless commit, kept by a hidden ref named after it, holding only its folder', async () => {
+test('a media commit is the App\'s, made locally with no parent; the same files make the same commit; bad names are refused', async () => {
   const f = await feature()
-  const { ana, origin } = f
-  const { publishMedia } = await import('../src/assets/publish.mjs')
+  const { ana } = f
+  const { buildMedia, publishMedia } = await import('../src/media/media.mjs')
   const ctx = ana.ctx()
   const file = (name, text) => { const p = join(ana.cwd, '..', `${name}-${Date.now()}-${Math.random()}`); writeFileSync(p, text); return p }
-  const one = await publishMedia(ctx, { n: 7, folder: 'design', files: [ { name: 'AC-1.png', path: file('a', 'wire') } ], message: 'w', what: 'w' })
-  const two = await publishMedia(ctx, { n: 7, folder: 'slices/1/iter-1', files: [ { name: 'shot.png', path: file('b', 's1') } ], message: 'e1', what: 'e' })
-  assert.equal(one.ref, `refs/factory-foreman/media/7/${one.commit}`)
-  assert.equal(origin('for-each-ref', '--format=%(refname) %(objectname)', 'refs/factory-foreman/media/7'), [ one, two ].map((p) => `${p.ref} ${p.commit}`).sort().join('\n'))
-  assert.equal(origin('ls-tree', '-r', '--name-only', two.commit), 'slices/1/iter-1/shot.png')
-  assert.equal(origin('log', '--format=%P', '-1', two.commit), '')
-  assert.doesNotMatch(origin('for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/tags'), /assets|media/)
-  assert.equal(two.url('shot.png'), `https://github.com/owner/sandbox/blob/${two.commit}/slices/1/iter-1/shot.png?raw=true`)
-  await assert.rejects(publishMedia(ctx, { n: 7, folder: 'x/../y', files: [ { name: 'a.png', path: file('h', '1') } ], message: 'm', what: 'w' }), /isn't a plain folder path/)
-  await assert.rejects(publishMedia(ctx, { n: 7, folder: 'x', files: [ { name: 'a.png', path: file('e', '1') }, { name: 'a.png', path: file('f', '2') } ], message: 'm', what: 'w' }), /both called a\.png/)
-  await assert.rejects(publishMedia(ctx, { n: 7, folder: 'x', files: [ { name: '..', path: file('g', '1') } ], message: 'm', what: 'w' }), /isn't a plain file name/)
+  const one = await buildMedia(ctx, { n: 7, folder: 'slices/1/iter-1', files: [ { name: 'shot.png', path: file('b', 's1') } ] })
+  const media = (...a) => execFileSync('git', [ '--git-dir', join(ana.cwd, '.factory-foreman', 'media.git'), ...a ], { encoding: 'utf8' }).trim()
+  assert.equal(media('ls-tree', '-r', '--name-only', one.commit), 'slices/1/iter-1/shot.png')
+  assert.equal(media('log', '-1', '--format=%P|%an|%cn|%s', one.commit), '|my-factory-foreman[bot]|my-factory-foreman[bot]|factory-foreman media for #7')
+  assert.equal(one.url('shot.png'), `https://github.com/owner/sandbox/blob/${one.commit}/slices/1/iter-1/shot.png?raw=true`)
+  // Later, the same bytes: the same commit, so links don't change.
+  ctx.now = () => new Date('2030-01-01T00:00:00Z')
+  assert.equal((await buildMedia(ctx, { n: 7, folder: 'slices/1/iter-1', files: [ { name: 'shot.png', path: file('c', 's1') } ] })).commit, one.commit)
+  // Publishing uploads each file and queues one store-media write; a stored commit isn't sent again.
+  const gh = f.world.as('ana')
+  await publishMedia(ctx, gh, 7, one.commit)
+  await publishMedia(ctx, gh, 7, one.commit)
+  assert.equal(f.world.log.filter((e) => e.op === 'storeMedia').length, 1)
+  assert.equal(String(await gh.blob(one.commit, 'slices/1/iter-1/shot.png')), 's1')
+  await assert.rejects(publishMedia(ctx, gh, 7, 'e'.repeat(40)), /made in another checkout and isn't on GitHub yet/)
+  // What the workflow is sent rebuilds exactly this commit: a tree from the paths and
+  // blobs, then the App's identity at that date, no parent, and the message.
+  const sent = []
+  await publishMedia(ctx, { repo: 'owner/sandbox', mediaStored: async () => false, uploadBlob: gh.uploadBlob, storeMedia: (n, op) => sent.push(op) }, 7, one.commit)
+  const op = sent[0]
+  const index = join(ana.cwd, '..', `index-${Date.now()}`)
+  for (const f of op.files) execFileSync('git', [ '--git-dir', join(ana.cwd, '.factory-foreman', 'media.git'), 'update-index', '--add', '--cacheinfo', `100644,${f.blob},${f.path}` ], { env: { ...process.env, GIT_INDEX_FILE: index } })
+  const tree = execFileSync('git', [ '--git-dir', join(ana.cwd, '.factory-foreman', 'media.git'), 'write-tree' ], { env: { ...process.env, GIT_INDEX_FILE: index }, encoding: 'utf8' }).trim()
+  const who = `${PUBLISHER.author.name} <${PUBLISHER.author.email}> ${Date.parse(op.date) / 1000} +0000`
+  const rebuilt = execFileSync('git', [ 'hash-object', '-t', 'commit', '--stdin' ], { input: `tree ${tree}\nauthor ${who}\ncommitter ${who}\n\nfactory-foreman media for #7\n`, encoding: 'utf8' }).trim()
+  assert.equal(rebuilt, one.commit)
+  await assert.rejects(buildMedia(ctx, { n: 7, folder: 'x/../y', files: [ { name: 'a.png', path: file('h', '1') } ] }), /isn't a plain folder path/)
+  await assert.rejects(buildMedia(ctx, { n: 7, folder: 'x', files: [ { name: 'a.png', path: file('e', '1') }, { name: 'a.png', path: file('f', '2') } ] }), /both called a\.png/)
+  await assert.rejects(buildMedia(ctx, { n: 7, folder: 'x', files: [ { name: '..', path: file('g', '1') } ] }), /isn't a plain file name/)
 })
 
 test('the agent-browser provider replays at base and head from checkouts: base trouble is evidence, a head failure isn\'t ok', async () => {
@@ -879,28 +899,22 @@ test('the evidence section is text: provider names, labels, summaries and links 
   assert.match(section, /\[r\]\(https:\/\/example\.com\/r\)/)
 })
 
-test('a retried iteration reuses the evidence it already published when only the slice push failed', async () => {
+test('a retried iteration publishes its evidence once, at the same commit, when the slice push failed first', async () => {
   const f = await feature()
-  const { ana, origin } = f
+  const { ana, world } = f
   await frozenSlice1(f)
   put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
   commit(ana, 'counter', 'src/counter.mjs')
   await reviewed(ana, 1)
   // The same screenshot on the retry (reuse checks the bytes).
   const shots = { name: 'shots', collect: ({ out }) => { writeFileSync(join(out, 'after.png'), 'png'); return { ok: true, files: [ { path: join(out, 'after.png'), name: 'after.png', kind: 'image', label: 'AC-1 after' } ], links: [], summary: '1 screenshot' } } }
-  const { publishMedia } = await import('../src/assets/publish.mjs')
-  let published = 0
-  const runIt = (...a) => main(a, () => ({ ...ana.ctx(), loadProviders: async () => [ shots ], publishMedia: (...x) => { published++; return publishMedia(...x) } }))
-  // The slice push fails once (the evidence goes from the media repo, so it isn't affected).
+  const runIt = (...a) => main(a, () => ({ ...ana.ctx(), loadProviders: async () => [ shots ] }))
+  // The slice push fails once, before anything is published.
   const flag = join(ana.cwd, '..', `fail-push-${Date.now()}`)
   writeFileSync(flag, '1')
   writeFileSync(join(ana.cwd, '.git', 'hooks', 'pre-push'), `#!/bin/sh\n[ -f "${flag}" ] && { rm -f "${flag}"; echo "network down" >&2; exit 1; }\nexit 0\n`, { mode: 0o755 })
   assert.equal((await runIt('slice', 'iterate', '1')).code, 2)
-  assert.equal(published, 1)
-  const first = origin('for-each-ref', '--format=%(objectname)', 'refs/factory-foreman/media/7')
-  assert.match(first, /^[0-9a-f]{40}$/)
+  assert.equal(world.media?.size ?? 0, 0)
   const it = JSON.parse(ok(await runIt('slice', 'iterate', '1', '--json')).out)
-  assert.equal(published, 1)
-  assert.equal(it.iteration.evidence, first)
-  assert.equal(origin('for-each-ref', '--format=%(objectname)', 'refs/factory-foreman/media/7'), first)
+  assert.deepEqual([ ...world.media.keys() ], [ `7/${it.iteration.evidence}` ])
 })

@@ -7,6 +7,7 @@ import { statusLine } from '../issue/status.mjs'
 import { postedBody, readDraftFile, requireReview, reviewersFor } from '../review/briefs.mjs'
 import { checkStructure, parseDraft, structuralBlocks } from '../steps/structure.mjs'
 import { affectedSlices } from '../slices/plan.mjs'
+import { localMedia, publishMedia } from '../media/media.mjs'
 import { sha256 } from './wireframes.mjs'
 import { appendLog, noPersonInLoop, readLog } from '../state/local.mjs'
 import { entriesSince } from './draft.mjs'
@@ -63,11 +64,17 @@ async function post(ctx, { step, file: given, amend: amending }) {
     shapeVersion = state.steps.shape.approved.version
   }
   const problems = checkStructure(step, draft, { budgets: config.budgets, shape, repo: github.repo })
-  // A wireframe's hash is only a claim until the pinned image is read back from GitHub.
+  // A wireframe's hash is only a claim until the pinned image is read: from GitHub,
+  // or from the media commit made here, which the App publishes with this version.
+  const unpublished = new Set()
   if (!problems.length) {
     for (const w of draft.wireframes) {
-      const bytes = await github.blob(w.commit, w.path)
-      if (!bytes) problems.push(`The wireframe for ${w.id} ${w.state} isn't on GitHub at ${w.commit.slice(0, 12)}; run factory-foreman wireframes design, which pushes it.`)
+      let bytes = await github.blob(w.commit, w.path)
+      if (!bytes) {
+        bytes = localMedia(ctx, w.commit, w.path)
+        if (bytes) unpublished.add(w.commit)
+      }
+      if (!bytes) problems.push(`The wireframe for ${w.id} ${w.state} at ${w.commit.slice(0, 12)} isn't on GitHub or in this checkout; run factory-foreman wireframes design.`)
       else if (sha256(bytes) !== w.hash) problems.push(`The wireframe for ${w.id} ${w.state} at ${w.commit.slice(0, 12)} isn't the image its hash names; run factory-foreman wireframes design again.`)
     }
   }
@@ -124,6 +131,8 @@ async function post(ctx, { step, file: given, amend: amending }) {
   const notes = entriesSince(readLog(ctx.stateDir()), info.latest?.at, step).filter((e) => e.confirmed && e.kind !== 'question')
 
   // 1. The artifact: a new version of it, unless it already holds the text.
+  // Its wireframes go up first, in the same batch as the App's write of it.
+  for (const commit of unpublished) await publishMedia(ctx, github, n, commit)
   let number = info.artifact?.number
   let posted = current
   if (!adopt) {

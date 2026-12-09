@@ -2,6 +2,7 @@
 // `as(login)` returns a view that reads and writes as that developer, while
 // `app` writes appear as the bot.
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 export function fakeGitHub({ repo = 'owner/sandbox', botLogin = 'foreman[bot]', permissions = {}, blobs = new Map() } = {}) {
   const issues = new Map()
   let clock = Date.parse('2026-11-10T00:00:00Z')
@@ -33,9 +34,26 @@ export function fakeGitHub({ repo = 'owner/sandbox', botLogin = 'foreman[bot]', 
           world.tags.set(name, sha)
           log.push({ op: 'tag', name, sha, by: viewer })
         },
-        // From world.blobs, or the bare repo standing in for GitHub when a test sets one.
+        // Media: blobs uploaded by a developer, then commits the App stored from them.
+        async uploadBlob(bytes) {
+          const buf = Buffer.from(bytes)
+          const sha = createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex')
+          world.uploaded ??= new Map()
+          world.uploaded.set(sha, buf)
+          log.push({ op: 'uploadBlob', sha, by: viewer })
+          return sha
+        },
+        async mediaStored(n, commit) { return Boolean(world.media?.has(`${n}/${commit}`)) },
+        async storeMedia(n, { commit, date, files }) {
+          for (const f of files) if (!world.uploaded?.has(f.blob)) throw new Error(`blob ${f.blob} wasn't uploaded`)
+          world.media ??= new Map()
+          world.media.set(`${n}/${commit}`, { date, files })
+          log.push({ op: 'storeMedia', n, commit, by: botLogin })
+        },
+        // From world.blobs, stored media, or the bare repo standing in for GitHub when a test sets one.
         async blob(commit, path) {
           if (world.blobs?.has(`${commit}:${path}`)) return world.blobs.get(`${commit}:${path}`)
+          for (const [ key, m ] of world.media ?? []) if (key.endsWith(`/${commit}`)) { const f = m.files.find((x) => x.path === path); if (f) return world.uploaded.get(f.blob) }
           if (!world.gitDir) return null
           const r = spawnSync('git', [ '--git-dir', world.gitDir, 'cat-file', 'blob', `${commit}:${path}` ])
           return r.status === 0 ? r.stdout : null
