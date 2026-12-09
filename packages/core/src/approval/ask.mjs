@@ -51,21 +51,27 @@ function userConfig(env) {
   try { return { config: JSON.parse(readFileSync(file, 'utf8')) } } catch { return { config: {}, why: `${file} isn't valid JSON, so it's ignored` } }
 }
 // Channel names that would read as another way of confirming are reserved.
-const RESERVED = new Set([ 'terminal', 'chat', 'claude-code-ask', 'relayed' ])
+export const RESERVED = new Set([ 'terminal', 'chat', 'claude-code-ask', 'relayed' ])
 export const relayChannels = (env) => { const list = userConfig(env).config?.approvals?.relay; return Array.isArray(list) ? list.filter((c) => typeof c === 'string' && /^[\w-]{1,40}$/.test(c) && !RESERVED.has(c)) : [] }
 const NOT_ON = (channel, env) => `Approvals relayed from ${channel} aren't turned on${userConfig(env).why ? ` (${userConfig(env).why})` : ''}. Only the person turns them on, in their own settings; ask them. Don't create or change that file yourself.`
+// When the person tapped, as the relay reported it: a UTC time to the second, not in the future.
+const TAPPED = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?Z$/
 
 // A relayed run, checked: the channel is on, and the action, what was shown and who approves all still match.
 function relayed(ctx, { flags, action, expect, actor }) {
   const m = /^([\w-]{1,40}):([\w.:-]{1,200})$/.exec(typeof flags.relayed === 'string' ? flags.relayed : '')
   if (!m) throw new Refusal('Name the relay as --relayed <channel>:<ref>, for example --relayed claude-app:<the card\'s id>.')
   if (!relayChannels(ctx.env).includes(m[1])) throw new Refusal(NOT_ON(m[1], ctx.env))
+  const tapped = typeof flags['tapped-at'] === 'string' ? flags['tapped-at'] : ''
+  // A real time: one the calendar has (no 30 February, no 24:00), as it was given.
+  if (!TAPPED.test(tapped) || Number.isNaN(Date.parse(tapped)) || new Date(tapped).toISOString().slice(0, 19) !== tapped.slice(0, 19)) throw new Refusal('Pass --tapped-at with when the person tapped, in UTC, for example 2026-12-09T01:02:49Z.')
+  if (Date.parse(tapped) > ctx.now().getTime() + 60_000) throw new Refusal(`--tapped-at ${tapped} is in the future.`)
   const shown = /^(approve|merge):([0-9a-f]{7,64})$/i.exec(typeof flags.expect === 'string' ? flags.expect : '')
   if (!shown) throw new Refusal('Pass --expect <approve|merge>:<what the person was shown> (the version\'s hash or the head commit, at least 7 characters).')
   if (shown[1].toLowerCase() !== action) throw new Refusal(`The person was asked to ${shown[1]}, not to ${action}. Ask them about this.`)
   if (!String(expect).toLowerCase().startsWith(shown[2].toLowerCase())) throw new Refusal(`What the person was shown (${shown[2]}) isn't what this would ${action} now (${String(expect).slice(0, 12)}). Show them the current one and ask again.`)
   if (typeof flags.as !== 'string' || flags.as.replace(/^@/, '').toLowerCase() !== String(actor).toLowerCase()) throw new Refusal(`Pass --as with who the person was told would ${action}; it's @${actor} here.`)
-  return { via: 'relayed', channel: m[1], ref: m[2] }
+  return { via: 'relayed', channel: m[1], ref: m[2], tappedAt: new Date(tapped).toISOString() }
 }
 
 // Which path this run is on: 'describe' (the hook asking what it would do),

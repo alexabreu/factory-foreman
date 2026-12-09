@@ -506,10 +506,12 @@ export async function mergeChecks(ctx, github, n, s, { readOnly = false, approve
 }
 
 // Merges a slice that passed mergeChecks (or records one merged on GitHub), then restacks.
-export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = null) {
-  const how = !via ? '' : ` (confirmed ${via === 'claude-code-ask' ? 'in the chat' : via === 'terminal' ? 'in a terminal' : `in ${via.replace(/^relayed:/, '')}, as relayed by the agent`})`
+export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = null, relay = null) {
+  const card = relay?.channel ? `, card ${relay.ref}, tapped ${relay.tappedAt}` : ''
+  const how = !via ? '' : ` (confirmed ${via === 'claude-code-ask' ? 'in the chat' : via === 'terminal' ? 'in a terminal' : `in ${via.replace(/^relayed:/, '')}, as relayed by the agent${card}`})`
+  const relayed = relay?.channel ? { relayed: { channel: relay.channel, ref: relay.ref, tappedAt: relay.tappedAt } } : {}
   if (pr.state === 'MERGED') {
-    const merged = writeSlice(ctx.stateDir(), { ...slice, state: 'merged', merged: { sha, at: ctx.now().toISOString() } })
+    const merged = writeSlice(ctx.stateDir(), { ...slice, state: 'merged', merged: { sha, at: ctx.now().toISOString(), ...relayed } })
     await postSliceRecord(github, { issue: n, slice: merged, text: `**Slice ${s} merged** at ${short(sha)} into ${slice.base.branch} (merged on GitHub; checks confirmed)${how}.` })
     const restacked = await restack(ctx, github, n, s, slice)
     await updateChecklist(ctx, github, n)
@@ -517,7 +519,7 @@ export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = n
   }
   if (pr.isDraft) await github.markReady(slice.pr)
   await github.mergePr(slice.pr, sha)
-  const merged = writeSlice(ctx.stateDir(), { ...slice, state: 'merged', merged: { sha, at: ctx.now().toISOString() } })
+  const merged = writeSlice(ctx.stateDir(), { ...slice, state: 'merged', merged: { sha, at: ctx.now().toISOString(), ...relayed } })
   await postSliceRecord(github, { issue: n, slice: merged, text: `**Slice ${s} merged** at ${short(sha)} into ${slice.base.branch}${how}.` })
   const restacked = await restack(ctx, github, n, s, slice)
   await updateChecklist(ctx, github, n)
@@ -538,7 +540,7 @@ async function merge(ctx, { positionals, flags = {}, argv = [] }) {
     : `Slice ${s} (#${slice.pr}) at ${short(sha)} into ${pr.baseRefName}, approved by @${approvers.join(', @')}, CI green (${checks.length} check(s)).`
   const how = await confirm(ctx, { flags, argv, bind: `merge:${github.repo}:${n}:${s}:${slice.pr}:${sha}:${pr.baseRefName}:${pr.state}`, summary, question: pr.state === 'MERGED' ? `Record slice ${s} as merged?` : `Merge slice ${s}?`, action: 'merge', expect: sha, actor: flags.relayed !== undefined ? await github.viewer() : null, no: pr.state === 'MERGED' ? 'Not recorded.' : 'Not merged.' })
   if (how.describe) return how.describe
-  return finishMerge(ctx, github, n, s, ready, how.channel ? `relayed:${how.channel}` : how.via)
+  return finishMerge(ctx, github, n, s, ready, how.channel ? `relayed:${how.channel}` : how.via, how)
 }
 
 // ── list ────────────────────────────────────────────────────────────────────

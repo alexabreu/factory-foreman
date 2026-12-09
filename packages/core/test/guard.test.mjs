@@ -316,6 +316,8 @@ test('a relayed approval goes through the guard only as one plain command, for a
     writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app' ] } }))
     assert.equal(decide({ tool_input: { command: cmd } }), null)
     assert.equal(decide({ tool_input: { command: 'factory-foreman slice merge 1 --relayed=claude-app:c --expect=merge:8d6ac3c --as=@alexabreu' } }), null)
+    for (const cmd of [ 'factory-foreman relay on claude-app', 'node ../ff/packages/core/src/cli.mjs relay on x', 'npx factory-foreman relay off x' ]) assert.match(decide({ tool_input: { command: cmd } }).stderr, /is for a person in their own terminal/)
+    assert.equal(decide({ tool_input: { command: 'factory-foreman approve shape v1 --issue 190 --relayed claude-app:cmsg_01X --tapped-at 2026-12-09T01:02:49Z --expect approve:9432ea50238c --as alexabreu' } }), null)
     for (const bad of [
       `${cmd} && gh pr merge 5`, 'factory-foreman approve slice 1 --relayed claude-app:card-1 --as a',
       'factory-foreman approve slice 1 --relayed slack:x --expect approve:8d6ac3c --as a', 'factory-foreman approve slice 1 --relayed claude-app:c --expect "$X" --as a',

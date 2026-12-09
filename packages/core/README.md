@@ -15,7 +15,7 @@ capture and the approve guard work; slices and verify arrive in later phases.
 | `note --keep <id>` / `--edit <id> "<text>"` / `--drop <id>` | Confirms, rewrites or discards a note extracted from a session |
 | `note --extract --transcript <path> [--session <id>] [--event <name>]` | Extracts notes from a session transcript (run by the session hooks) |
 | `draft <shape\|design> [--reset]` | Prints the drafting brief and writes the draft file |
-| `wireframes design` | Renders each wireframe page to PNG with agent-browser, pushes pages and images to a hidden ref, `refs/factory-foreman/media/<n>/<commit>`, and links them in the draft at that commit |
+| `wireframes design` | Renders each wireframe page to PNG with agent-browser, makes pages and images one local commit by the App, and links them in the draft at that commit; the App publishes it with the Design |
 | `review <shape\|design> [--headless]` | Prints one brief per reviewer with the draft's hash; `--headless` runs them through a command |
 | `review save <shape\|design> --findings <file>` | Saves the settled findings for the draft as it is now |
 | `checkpoint <shape\|design> [--draft <file>]` | Checks the draft and its saved review, and posts it as the next version |
@@ -29,6 +29,7 @@ capture and the approve guard work; slices and verify arrive in later phases.
 | `slice merge <n>` | A person merges the slice once its PR is approved at the head and CI is green |
 | `slice list` | Each slice: state, PR, owner, iterations and pinned versions |
 | `status` | Each step's latest and approved version, open blocking questions, and slices (stale ones flagged) |
+| `relay <on\|off> <channel>` | A person, in their own terminal, turns approving from a card in that channel on or off (see Approving from elsewhere) |
 
 Every issue command takes `--issue <n>`, or reads it from a `factory-foreman/<n>`
 branch, and `--json` for machine-readable output. A refusal exits with code 2
@@ -169,17 +170,24 @@ theirs alone: a link, or a file others can write, doesn't count):
 
     { "approvals": { "relay": ["claude-app"] } }
 
+`factory-foreman relay on claude-app` writes it for them: it runs only in a
+real terminal, not an agent's shell, and asks y/N first (`relay off` undoes
+it). A file that runs that command can be double-clicked to open it in
+Terminal, so there's nothing to type but y. The approve hook refuses `relay` from
+an agent's shell. Like the terminal check, this stops an honest agent, not a
+determined one that fakes a terminal.
+
 An agent never writes that file; the approve hook refuses it if it tries.
 Then the agent that saw the person's tap runs, as one plain command:
 
-    factory-foreman approve slice 1 --relayed claude-app:<card id> --expect approve:<head shown> --as <login shown>
+    factory-foreman approve slice 1 --relayed claude-app:<card id> --tapped-at <when they tapped, UTC> --expect approve:<head shown> --as <login shown>
 
 (or `approve <step> v<N> … --expect approve:<the version's hash>`, or
 `slice merge <n> … --expect merge:<head>`). `--expect` is the action and what
 the card showed, `--as` who it said approves; if any of them no longer holds,
 it's refused. It's refused in CI and in runs marked as having no person. The
 approval is posted under the person's GitHub login with `"via": "relayed"`,
-the channel and the card's id, and a slice merges once CI is green. The
+the channel, the card's id and when they tapped it, and a slice merges once CI is green. The
 approve hook lets exactly this form through for a channel that's on, and
 refuses every other approve or merge from an agent's shell.
 

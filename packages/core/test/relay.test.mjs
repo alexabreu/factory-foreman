@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict'
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { relay } from '../src/commands/relay.mjs'
+import { relayChannels } from '../src/approval/ask.mjs'
+import { main } from '../src/cli.mjs'
+
+const person = (home, answer, { env = {}, isTTY = true } = {}) => {
+  const asked = []
+  return { asked, ctx: { env: { FACTORY_FOREMAN_USER_DIR: home, ...env }, isTTY, prompt: async (q) => { asked.push(q); return answer } } }
+}
+
+test('relay on: a person in their own terminal turns a channel on after y; the file is theirs alone and keeps their other settings', async () => {
+  const home = join(mkdtempSync(join(tmpdir(), 'ff-relay-')), 'settings')
+  const no = person(home, 'n')
+  assert.equal((await relay(no.ctx, { positionals: [ 'on', 'claude-app' ] })).out, 'Nothing changed.')
+  assert.deepEqual(relayChannels(no.ctx.env), [])
+  const yes = person(home, 'y')
+  assert.equal((await relay(yes.ctx, { positionals: [ 'on', 'claude-app' ] })).out, 'Approvals relayed from claude-app are on.')
+  assert.match(yes.asked[0], /tap Approve on a claude-app card, an agent will approve a Shape, a Design or a slice, and merge a slice, under your GitHub login/)
+  assert.match(yes.asked[0], /Nothing checks the tap itself/)
+  assert.match(yes.asked[0], /factory-foreman relay off claude-app/)
+  assert.deepEqual(readdirSync(home), [ 'config.json' ])
+  assert.deepEqual(relayChannels(yes.ctx.env), [ 'claude-app' ])
+  assert.equal(lstatSync(join(home, 'config.json')).mode & 0o777, 0o600)
+  assert.equal(lstatSync(home).mode & 0o777, 0o700)
+  // Already on: nothing is asked.
+  const again = person(home, 'y')
+  assert.match((await relay(again.ctx, { positionals: [ 'on', 'claude-app' ] })).out, /already on/)
+  assert.equal(again.asked.length, 0)
+  // Other settings survive, and off removes only that channel.
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ other: 1, approvals: { relay: [ 'claude-app', 'slack' ], x: true } }))
+  await relay(person(home, 'yes').ctx, { positionals: [ 'off', 'claude-app' ] })
+  assert.deepEqual(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')), { other: 1, approvals: { relay: [ 'slack' ], x: true } })
+})
+
+test('relay refuses an agent\'s shell, no terminal, a reserved or bad channel name, and a settings file it can\'t trust', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ff-relay-'))
+  await assert.rejects(relay(person(root, 'y', { env: { CLAUDECODE: '1' } }).ctx, { positionals: [ 'on', 'claude-app' ] }), /Only a person .* this is Claude Code's shell/)
+  await assert.rejects(relay(person(root, 'y', { isTTY: false }).ctx, { positionals: [ 'on', 'claude-app' ] }), /there is no interactive terminal/)
+  await assert.rejects(relay(person(root, 'y').ctx, { positionals: [ 'on', 'terminal' ] }), /Name what to turn on or off/)
+  await assert.rejects(relay(person(root, 'y').ctx, { positionals: [ 'maybe', 'claude-app' ] }), /Name what to turn on or off/)
+  writeFileSync(join(root, 'real.json'), '{}')
+  symlinkSync(join(root, 'real.json'), join(root, 'config.json'))
+  await assert.rejects(relay(person(root, 'y').ctx, { positionals: [ 'on', 'claude-app' ] }), /is a link or not a plain file/)
+  const bad = mkdtempSync(join(tmpdir(), 'ff-relay-'))
+  writeFileSync(join(bad, 'config.json'), '[1]')
+  await assert.rejects(relay(person(bad, 'y').ctx, { positionals: [ 'on', 'claude-app' ] }), /isn't the settings factory-foreman expects/)
+})
+
+test('relay on mends what would be ignored: a settings file others can write, and a loose folder; closed input is a no', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'ff-relay-'))
+  chmodSync(home, 0o755)
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ approvals: { relay: [ 'claude-app' ] } }))
+  chmodSync(join(home, 'config.json'), 0o664)
+  assert.deepEqual(relayChannels({ FACTORY_FOREMAN_USER_DIR: home }), [])
+  const closed = { env: { FACTORY_FOREMAN_USER_DIR: home }, isTTY: true, prompt: async () => { throw new Error('closed') } }
+  assert.equal((await relay(closed, { positionals: [ 'on', 'claude-app' ] })).out, 'Nothing changed.')
+  const yes = person(home, 'y')
+  assert.equal((await relay(yes.ctx, { positionals: [ 'on', 'claude-app' ] })).out, 'Approvals relayed from claude-app are on.')
+  assert.deepEqual(relayChannels(yes.ctx.env), [ 'claude-app' ])
+  assert.equal(lstatSync(join(home, 'config.json')).mode & 0o777, 0o600)
+  assert.equal(lstatSync(home).mode & 0o777, 0o700)
+  // A settings folder that's a link isn't used.
+  const root = mkdtempSync(join(tmpdir(), 'ff-relay-'))
+  mkdirSync(join(root, 'real'))
+  symlinkSync(join(root, 'real'), join(root, 'linked'))
+  await assert.rejects(relay(person(join(root, 'linked'), 'y').ctx, { positionals: [ 'on', 'claude-app' ] }), /isn't a folder of yours/)
+  // Nor settings whose approvals aren't an object.
+  const odd = mkdtempSync(join(tmpdir(), 'ff-relay-'))
+  writeFileSync(join(odd, 'config.json'), JSON.stringify({ approvals: 'yes' }))
+  await assert.rejects(relay(person(odd, 'y').ctx, { positionals: [ 'on', 'claude-app' ] }), /isn't the settings factory-foreman expects/)
+})
+
+test('relay is a command, and refuses Codex\'s shell too', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'ff-relay-'))
+  await assert.rejects(relay(person(home, 'y', { env: { CODEX_SANDBOX: 'seatbelt' } }).ctx, { positionals: [ 'on', 'claude-app' ] }), /Codex's shell/)
+  const got = await main([ 'relay', 'on', 'claude-app' ], () => person(home, 'n').ctx)
+  assert.deepEqual([ got.code, got.out ], [ 0, 'Nothing changed.' ])
+})

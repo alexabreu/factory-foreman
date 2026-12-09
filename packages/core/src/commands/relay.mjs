@@ -1,0 +1,69 @@
+// factory-foreman relay <on|off> <channel>
+// Turns relayed approvals from a channel (a card tapped in the Claude app) on or
+// off, in the person's own settings file. Only a person does this: it runs in a
+// real terminal, not an agent's shell (the approve guard refuses it there too),
+// and asks y/N first. It writes nothing else.
+import { randomBytes } from 'node:crypto'
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { Refusal } from '../errors.mjs'
+import { RESERVED, relayChannels, userConfigFile } from '../approval/ask.mjs'
+import { agentShell } from '../state/local.mjs'
+
+const ownedBy = (st) => !process.getuid || st.uid === process.getuid()
+
+// The settings folder, made or checked: a real folder of theirs, private to them.
+function settingsFolder(dir) {
+  let st = null
+  try { st = lstatSync(dir) } catch { /* not made yet */ }
+  if (!st) mkdirSync(dir, { recursive: true, mode: 0o700 })
+  else if (st.isSymbolicLink() || !st.isDirectory() || !ownedBy(st)) throw new Refusal(`${dir} isn't a folder of yours; fix it by hand first.`)
+  chmodSync(dir, 0o700)
+}
+
+export async function relay(ctx, { positionals }) {
+  const [ state, channel ] = positionals
+  if (![ 'on', 'off' ].includes(state) || !/^[\w-]{1,40}$/.test(channel ?? '') || RESERVED.has(channel)) {
+    throw new Refusal('Name what to turn on or off: factory-foreman relay on claude-app.')
+  }
+  const blocked = agentShell({ env: ctx.env, isTTY: ctx.isTTY })
+  if (blocked) throw new Refusal(`Only a person turns relayed approvals on or off, in their own terminal. Here ${blocked}.`)
+
+  const file = userConfigFile(ctx.env)
+  let config = {}
+  let st = null
+  try { st = lstatSync(file) } catch { /* no settings yet */ }
+  if (st) {
+    if (!st.isFile()) throw new Refusal(`${file} is a link or not a plain file; fix it by hand first.`)
+    try { config = JSON.parse(readFileSync(file, 'utf8')) } catch { throw new Refusal(`${file} isn't valid JSON; fix it by hand first.`) }
+    const object = (v) => v && typeof v === 'object' && !Array.isArray(v)
+    if (!object(config) || (config.approvals !== undefined && !object(config.approvals))) throw new Refusal(`${file} isn't the settings factory-foreman expects; fix it by hand first.`)
+  }
+  const list = Array.isArray(config.approvals?.relay) ? config.approvals.relay : []
+  // On "already" only when it's in effect: a file others could write is ignored, so it's rewritten.
+  if (state === 'on' ? relayChannels(ctx.env).includes(channel) : !list.includes(channel)) {
+    return { out: `Approvals relayed from ${channel} are already ${state}.`, json: { channel, state, changed: false } }
+  }
+
+  const what = state === 'on'
+    ? [
+        `When you tap Approve on a ${channel} card, an agent will approve a Shape, a Design or a slice, and merge a slice, under your GitHub login.`,
+        'Nothing checks the tap itself: the record says the agent relayed it, with the card and when you tapped.',
+        `Turn it off any time with: factory-foreman relay off ${channel}`,
+      ].join('\n')
+    : `Approvals relayed from ${channel} stop; you approve in a terminal again.`
+  let answer = ''
+  try { answer = await ctx.prompt(`${what}\nTurn approvals from ${channel} ${state}? [y/N] `) } catch { /* closed input is a no */ }
+  if (!/^y(es)?$/i.test(String(answer ?? '').trim())) return { out: 'Nothing changed.', json: { channel, state, changed: false } }
+
+  const next = { ...config, approvals: { ...config.approvals, relay: state === 'on' ? [ ...list.filter((c) => c !== channel), channel ] : list.filter((c) => c !== channel) } }
+  settingsFolder(dirname(file))
+  const tmp = `${file}.${randomBytes(8).toString('hex')}.tmp`
+  try {
+    writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { flag: 'wx', mode: 0o600 })
+    renameSync(tmp, file)
+  } finally {
+    rmSync(tmp, { force: true })
+  }
+  return { out: `Approvals relayed from ${channel} are ${state}.`, json: { channel, state, changed: true } }
+}
