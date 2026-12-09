@@ -16,7 +16,8 @@
 // private repositories live outside this package and are passed with --cases.
 // Nothing in a case is executed; the model only reads it.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isRecall, judgePrompt, verdicts } from './lib/judge.mjs'
@@ -59,27 +60,40 @@ export function prompt(agentText, scenario, readInput) {
 // so evals measure the persona under the conditions it runs in.
 export const OUTPUT = 'Reply with only a JSON array of findings: [{ "id": "<short-id>", "severity": "blocking|major|minor", "text": "…", "where": "<file:line>" }]. Reply [] when there is nothing to fix.'
 
-export function command(harness, model) {
+// Built-in tools a Claude call may not use. An eval call answers from its prompt
+// alone: with tools, the model could read the case's criteria.mjs and decoys.json
+// (the answer key) from the repository. `--disallowedTools` names every built-in
+// tool that reads, writes, runs or fetches anything.
+export const CLAUDE_NO_TOOLS = [ 'Bash', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'WebFetch', 'WebSearch', 'Task' ]
+
+// The harness's command, run in `dir`: a fresh empty directory, never the repository.
+export function command(harness, model, dir) {
   // Only the project's settings: the evaluating person's own (an output style,
-  // say) would change replies that the product's subagents never see.
-  if (harness === 'claude') return [ 'claude', '-p', '--output-format', 'json', '--setting-sources', 'project', ...(model ? [ '--model', model ] : []) ]
-  if (harness === 'codex') return [ 'codex', 'exec', ...(model ? [ '-m', model ] : []), '-' ]
+  // say) would change replies that the product's subagents never see. In the
+  // empty directory there are no project settings either.
+  if (harness === 'claude') return [ 'claude', '-p', '--output-format', 'json', '--setting-sources', 'project', '--disallowedTools', CLAUDE_NO_TOOLS.join(','), ...(model ? [ '--model', model ] : []) ]
+  // Codex can't turn its shell off; read-only keeps it from writing, and -C starts
+  // it in the empty directory, outside any git repository.
+  if (harness === 'codex') return [ 'codex', 'exec', '--sandbox', 'read-only', '-C', dir, '--skip-git-repo-check', ...(model ? [ '-m', model ] : []), '-' ]
   throw new Error(`Unknown harness ${harness}; use claude or codex`)
 }
 
-// One call to a harness, for tools beside the runner (the judge's calibration).
-export const askHarness = (harness, model, input) => ask(command(harness, model), input)
+// One call to a harness (the runner's, the judge's and the calibration's), from a
+// fresh empty directory that is removed afterwards.
+export const askHarness = (harness, model, input) => ask(harness, model, input)
 
-function ask(argv, input, timeoutMs = 600_000) {
+function ask(harness, model, input, timeoutMs = 600_000) {
+  const dir = mkdtempSync(join(tmpdir(), 'ff-eval-'))
+  const argv = command(harness, model, dir)
   return new Promise((resolveRun) => {
     const started = Date.now()
-    const child = spawn(argv[0], argv.slice(1), { stdio: [ 'pipe', 'pipe', 'pipe' ], env: { ...process.env, FACTORY_FOREMAN_CAPTURE: '1' } })
+    const child = spawn(argv[0], argv.slice(1), { cwd: dir, stdio: [ 'pipe', 'pipe', 'pipe' ], env: { ...process.env, FACTORY_FOREMAN_CAPTURE: '1' } })
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs)
     child.stdout.on('data', (d) => { stdout += d })
     child.stderr.on('data', (d) => { stderr += d })
-    child.on('close', (code, signal) => { clearTimeout(timer); resolveRun({ code, ...reply(stdout, stderr), stderr: stderr.trim() || `exit ${code ?? signal}${stdout.trim() ? `: ${stdout.trim().slice(-200)}` : ''}`, ms: Date.now() - started }) })
+    child.on('close', (code, signal) => { clearTimeout(timer); rmSync(dir, { recursive: true, force: true }); resolveRun({ code, ...reply(stdout, stderr), stderr: stderr.trim() || `exit ${code ?? signal}${stdout.trim() ? `: ${stdout.trim().slice(-200)}` : ''}`, ms: Date.now() - started }) })
     child.stdin.end(input)
   })
 }
@@ -208,7 +222,7 @@ export async function judgeCase(opts, caseDir, scenario, readInput, criteria, ru
   const pool = [ ...runs.map((r) => ({ run: r, text: reply(r.output).stdout })), ...decoys.map((d) => ({ decoy: d, text: d.reply })) ]
   // A fixed shuffle, so the judge can't tell runs from decoys by position.
   const order = pool.map((p, i) => ({ p, key: (i * 7919 + 104729) % 1009 })).sort((a, b) => a.key - b.key).map((x, i) => ({ ...x.p, id: `R${i + 1}` }))
-  const r = await ask(command(opts.judge, opts['judge-model']), judgePrompt(scenario, readInput, lines, order))
+  const r = await ask(opts.judge, opts['judge-model'], judgePrompt(scenario, readInput, lines, order))
   if (r.code !== 0) return { error: r.stderr, lines }
   const v = verdicts(r.stdout, order, lines.length)
   for (const item of order.filter((x) => x.run)) {
@@ -246,7 +260,7 @@ async function main(argv) {
       const failures = []
       for (let attempt = 1; attempt <= 1 + RETRIES; attempt++) {
         if (attempt > 1) await sleep(BACKOFF_MS[attempt - 2])
-        const r = await ask(command(opts.harness, opts.model), text)
+        const r = await ask(opts.harness, opts.model, text)
         run = r.code === 0 ? { k, ms: r.ms, tokens: r.tokens, usage: r.usage, costUsd: r.costUsd, calls: 1, ...grade(r.stdout, criteria), output: r.stdout } : { k, ms: r.ms, error: r.stderr.trim().split('\n').at(-1) }
         if (!run.error) break
         failures.push(run.error)

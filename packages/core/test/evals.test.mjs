@@ -25,8 +25,8 @@ test('grade weights criteria and summarize gives mean and spread', () => {
 test('the prompt drops front matter and includes every input; harnesses get stdin commands', () => {
   const p = prompt('---\nname: x\n---\nBe precise.', { task: 'Review.', inputs: [ 'a.md' ] }, () => 'A')
   assert.match(p, /^Be precise\.\n\n# Task\n\nReview\.\n\n<file path="a\.md">\nA\n<\/file>\n\nReply with only a JSON array of findings/u)
-  assert.deepEqual(command('claude', 'opus'), [ 'claude', '-p', '--output-format', 'json', '--setting-sources', 'project', '--model', 'opus' ])
-  assert.deepEqual(command('codex'), [ 'codex', 'exec', '-' ])
+  assert.deepEqual(command('claude', 'opus', '/e'), [ 'claude', '-p', '--output-format', 'json', '--setting-sources', 'project', '--disallowedTools', 'Bash,Read,Grep,Glob,Edit,Write,WebFetch,WebSearch,Task', '--model', 'opus' ])
+  assert.deepEqual(command('codex', undefined, '/e'), [ 'codex', 'exec', '--sandbox', 'read-only', '-C', '/e', '--skip-git-repo-check', '-' ])
   assert.throws(() => command('other'), /Unknown harness/u)
   assert.equal(parseArgs([ '--persona', 'code-reviewer', '--runs', '2' ]).runs, 2)
 })
@@ -264,4 +264,33 @@ test('Claude eval calls load only the project\'s settings, never the evaluating 
   const i = argv.indexOf('--setting-sources')
   assert.ok(i > 0)
   assert.equal(argv[i + 1], 'project')
+})
+
+test('a harness runs with its tools off, from a fresh empty directory, so it can\'t read the answer key', async () => {
+  const { mkdtempSync, mkdirSync: mk, writeFileSync: write, readFileSync: read } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { askHarness } = await import('../evals/run.mjs')
+  const repo = join(import.meta.dirname, '..', '..', '..')
+  const tmp = mkdtempSync(join(tmpdir(), 'ff-leak-'))
+  const bin = join(tmp, 'bin'); mk(bin)
+  // Stand-ins that record where they ran, how many entries it held, and their arguments.
+  for (const name of [ 'claude', 'codex' ]) write(join(bin, name), `#!/bin/sh\ncat >/dev/null\n{ pwd -P; ls -A | wc -l | tr -d ' '; printf '%s\\n' "$@"; } > ${tmp}/${name}.log\necho '{"result":"[]"}'\n`, { mode: 0o755 })
+  const saved = process.env.PATH
+  process.env.PATH = `${bin}:${saved}`
+  try {
+    for (const name of [ 'claude', 'codex' ]) {
+      assert.equal((await askHarness(name, undefined, 'prompt')).code, 0)
+      const [ cwd, entries, ...args ] = read(join(tmp, `${name}.log`), 'utf8').trim().split('\n')
+      assert.ok(!cwd.startsWith(repo) && cwd !== process.cwd(), `${name} ran in ${cwd}`)
+      assert.equal(entries, '0', `${name}'s directory is empty`)
+      if (name === 'claude') {
+        const tools = args[args.indexOf('--disallowedTools') + 1].split(',')
+        for (const t of [ 'Bash', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'WebFetch', 'WebSearch', 'Task' ]) assert.ok(tools.includes(t), t)
+      } else {
+        assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only')
+        assert.ok(args.includes('--skip-git-repo-check'))
+        assert.equal(args[args.indexOf('-C') + 1].replace(/^\/private/u, ''), cwd.replace(/^\/private/u, ''))
+      }
+    }
+  } finally { process.env.PATH = saved }
 })
