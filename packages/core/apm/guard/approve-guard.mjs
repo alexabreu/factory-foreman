@@ -55,7 +55,7 @@ const GH_WRITE = (t) => !t.some((w, i) => (/^(-X|--method)$/.test(w) && /^GET$/i
 export function verdict(command, depth = 0) {
   if (Array.isArray(command)) command = command.map(quote).join(' ')
   if (typeof command !== 'string' || !command.trim() || depth > 4) return null
-  if (/FACTORY_FOREMAN_ASK|--ask-ticket|\.factory-foreman\/(config|asks)/.test(command)) return 'factory-foreman\'s approval tickets and the person\'s own settings are not the agent\'s to touch.'
+  if (/FACTORY_FOREMAN_ASK|--ask-ticket|\.factory-foreman\/(config|asks)|\.(claude|codex)\/plugins\/\S*factory-foreman/.test(command)) return 'factory-foreman\'s approval tickets, its installed plugin and the person\'s own settings are not the agent\'s to touch.'
   // Records come from factory-foreman itself: a terminal approval is only as strong as this.
   const nested = []; for (const words of lex(command, nested)) {
     const t = head(words)
@@ -91,7 +91,7 @@ export function decide(payload, { harness } = {}) {
 }
 const UNREAD = 'The approve guard couldn\'t read this command, and it may approve or merge. Ask the person to run it.'
 export function run(input, opts) { try { return decide(JSON.parse(input || '{}'), opts) } catch { return /factory-foreman|cli\.m?js|\bgh\b/.test(input) ? deny(UNREAD, /"tool(Name|Args|Input)"/.test(input) && !/"tool_(name|input)"/.test(input), 2) : null } } // fails closed
-if (import.meta.main) {
+if (import.meta.main ?? process.argv[1] === decodeURIComponent(new URL(import.meta.url).pathname)) { // import.meta.main is undefined before Node 22.18: run anyway, so an old Node still guards
   let input = ''; process.stdin.setEncoding('utf8').on('error', () => { process.stderr.write(`${UNREAD}\n`); process.exitCode = 2 }).on('data', (chunk) => { input += chunk }).on('end', () => {
     const at = process.argv.indexOf('--harness'); const out = run(input, { harness: at === -1 ? undefined : process.argv[at + 1] }); if (out?.stdout) process.stdout.write(`${out.stdout}\n`); if (out?.stderr) process.stderr.write(`${out.stderr}\n`); process.exitCode = out?.code ?? 0
   })

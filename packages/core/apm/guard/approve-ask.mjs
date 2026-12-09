@@ -17,6 +17,7 @@ import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { NONCE, asksDir, quote } from '../../src/approval/tickets.mjs'
 export { quote }
 
@@ -48,8 +49,12 @@ const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so 
 // in the repo or on PATH, which the agent could have replaced, since the hook
 // runs outside the agent's sandbox. The command that runs after Allow is that
 // same program, by path.
+// Found from this file's own place in the plugin, not from the environment, which a project's settings could change.
+export const PLUGIN_ROOT = fileURLToPath(new URL('../../', import.meta.url))
+// Installed plugins live in the app's own cache; a plugin loaded from a checkout (--plugin-dir) is the developer's to edit.
+const INSTALLED = /\/\.(claude|codex)\/plugins\//
 export function findCli() {
-  const cli = process.env.CLAUDE_PLUGIN_ROOT ? join(process.env.CLAUDE_PLUGIN_ROOT, 'bin', 'factory-foreman') : null
+  const cli = join(PLUGIN_ROOT, 'bin', 'factory-foreman')
   try { accessSync(cli, constants.X_OK); return cli } catch { return null }
 }
 // Claude Code's environment, without what makes Node load other code.
@@ -109,6 +114,6 @@ export function editedPaths(payload) {
 export const touchesOwnSettings = (payload) => {
   const paths = editedPaths(payload)
   if (!paths) return false
-  const roots = [ userDir(), join(homedir(), '.factory-foreman') ].flatMap((d) => [ d, real(d) ]).map((d) => fold(`${resolve(d)}/`))
+  const roots = [ userDir(), join(homedir(), '.factory-foreman'), ...(INSTALLED.test(PLUGIN_ROOT) ? [ PLUGIN_ROOT ] : []) ].flatMap((d) => [ d, real(d) ]).map((d) => fold(`${resolve(d)}/`))
   return paths.some((f) => { const full = resolve(String(payload?.cwd ?? homedir()), f.replace(/^~(?=\/)/, homedir())); return [ full, real(full) ].some((p) => roots.some((r) => fold(`${p}/`).startsWith(r))) })
 }
