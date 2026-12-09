@@ -51,6 +51,11 @@ For the plan: `doctor --ci` runs `apm audit --ci --no-drift` while the package c
 `deployed_file_hashes` in `apm.lock.yaml` itself, so a hand-edited deployed file still fails. Report the symlink
 drift to APM.
 
+**Re-run on APM 0.40.0 (9 Dec):** the same script, same stand-in. Every one of the 15 `apm audit --ci` checks
+passes, through the pnpm symlink and from a plain directory: the symlink drift and the `content-integrity` finding
+are gone. So the `--no-drift` workaround isn't needed on 0.40. Since then the real package deploys no hooks (they
+ship in the plugin), and CI installs and audits it with 0.40 in `fixtures/apm-consumer`.
+
 ## C. Hooks in Codex and VS Code
 
 From the current docs ([Codex hooks](https://learn.chatgpt.com/docs/hooks), [VS Code agent hooks](https://code.visualstudio.com/docs/agent-customization/hooks),

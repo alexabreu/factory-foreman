@@ -5,7 +5,13 @@ anything specific to a repo comes from its `factory-foreman.config.json` and its
 `standards-*` skills.
 
 **Status: phase 2 (alpha).** Shape and Design checkpoints, reviews, amendments,
-capture and the approve guard work; slices and verify arrive in later phases.
+capture and the approve guard work; slices are in progress and the Verify step
+arrives in a later phase.
+
+Install it in Claude Code (2.1.275 or later) as a plugin, which brings the CLI,
+the hooks, the skill and the reviewer agents:
+
+    /plugin install factory-foreman --marketplace alexabreu/factory-foreman
 
 ## Commands
 
@@ -127,16 +133,19 @@ agent to approve; it runs `factory-foreman approve …` (or `approve slice`,
 everything and say what would happen, then has Claude Code ask the person in
 its own permission prompt: the version and its slices, or the PR's head
 commit, iteration and CI. Their Allow is the approval: it's posted under their
-GitHub login, marked `"via": "claude-code-ask"`. Approving a slice merges it
+GitHub login, marked `"via": "claude-code-ask"`, with digests of the chat session
+and of the tool call you allowed. `factory-foreman verify <record.json> --transcript
+<session.jsonl>` (the chat's own transcript, not a subagent's) matches a record to
+that call in your chat history. A match shows the record is consistent with the
+chat, not who tapped Allow: the transcript is a file on your machine. Approving a slice merges it
 once CI is green.
 
 The command must be plain: `factory-foreman approve …` (or `npx` /
 `pnpm exec factory-foreman …`), with nothing before it and no chains, pipes,
 redirects or variables. The hook never runs the agent's text: it runs the
-factory-foreman it finds itself (`FACTORY_FOREMAN_CLI` if set in Claude Code's
-environment, else Claude Code's PATH; never a copy inside the repo) with the
-command's arguments, and the command that runs after Allow is that same
-program, by path.
+factory-foreman plugin's own CLI (never a copy inside the repo or on PATH)
+with the command's arguments, and the command that runs after Allow is that
+same program, by path. Without the plugin installed, it refuses.
 
 Behind the prompt is a one-shot ticket in `~/.factory-foreman/asks`, for
 exactly that command and what it would act on (including who approves and,

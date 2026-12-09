@@ -104,5 +104,5 @@ For whoever owns `alexabreu/factory-foreman`:
 - **Speed.** Each batch is one workflow run, so a checkpoint takes several minutes.
 - **Who can publish.** Only people with write access to this repo, as above.
 - **What the App doesn't do yet.** Slice branches, pull requests and merges still go out under the person's login.
-  Decided but not built: the App merges each slice after the person's Allow (D44), and authors
+  Decided but not built: the App merges each slice after the person's Allow (D68), and authors
   slice and feature PRs (D31).

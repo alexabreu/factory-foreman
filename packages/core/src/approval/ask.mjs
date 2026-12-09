@@ -17,16 +17,14 @@
 // person and could write a ticket itself and run the command where the hook
 // doesn't look. The guard refuses the obvious forms; the real fix would be a
 // separate agent identity.
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Refusal } from '../errors.mjs'
 import { agentShell, noPersonInLoop } from '../state/local.mjs'
+import { NONCE, asksDir, digest } from './tickets.mjs'
 
 const TTL = 10 * 60_000
-const asksDir = (env) => env.FACTORY_FOREMAN_ASKS_DIR || join(homedir(), '.factory-foreman', 'asks')
-const NONCE = /^[a-f0-9]{32}$/
 const TICKET = /^[a-f0-9]{32}\.json(\.used-[\w-]+)?$/
 // A headless or SDK run has no person to answer the prompt, whatever answers it.
 const NOBODY = 'This session has no person in it to ask, so it can\'t approve or merge; the person does it in their own chat or terminal.'
@@ -86,8 +84,8 @@ function redeem(ctx, { argv, bind }) {
   if (!(ctx.now().getTime() < ticket.expires)) throw new Refusal('This approval\'s ticket expired. Ask again.')
   if (JSON.stringify(ticket.argv) !== JSON.stringify(ownArgs(argv))) throw new Refusal('This approval\'s ticket is for a different command. Ask again.')
   if (ticket.bind !== bind) throw new Refusal('What you were asked to approve changed before it ran. Read it again and ask again.')
-  // The chat session, as a short digest: enough to find it in the person's own history, not to read it.
-  return { via: 'claude-code-ask', session: ticket.session ? createHash('sha256').update(String(ticket.session)).digest('hex').slice(0, 12) : null }
+  // The chat session and the tool call the person allowed, as digests: `factory-foreman verify` matches them to the transcript.
+  return { via: 'claude-code-ask', session: ticket.session ? digest(ticket.session) : null, call: digest(ticket.toolUse) }
 }
 
 // The one place a person confirms. On the describe run it stops here with the

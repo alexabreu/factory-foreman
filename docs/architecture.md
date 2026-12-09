@@ -50,8 +50,9 @@ flowchart TB
 | Publish workflow | The only place the App's key is used; makes the App's writes | `.github/workflows/publish.yml`, `src/github/publish-run.mjs` |
 | Evidence providers | Screenshots of show scripts (built in), videos of the AC tests (optional package) | `src/evidence`, `packages/evidence-playwright` |
 
-APM deploys the skill, agents and hooks into each harness's own format today. A plugin installed once per person
-is being built to replace that for the hooks; APM keeps pinning the skill and agents.
+The plugin (`packages/core`, installed once per person) carries the CLI in `bin/`, the hooks in `hooks/`, the
+skill and the agents. Its hooks run from the app's plugin folder, outside any repo, and only ever run the plugin's
+own CLI. APM deploys the skill and agents into a repo when it wants them pinned, and no hooks (D69, D70).
 
 ## One feature, end to end
 
@@ -59,6 +60,7 @@ is being built to replace that for the hooks; APM keeps pinning the skill and ag
 sequenceDiagram
   actor P as Person
   participant A as Agent
+  participant X as Harness
   participant C as CLI
   participant R as Reviewer subagents
   participant G as GitHub
@@ -72,18 +74,20 @@ sequenceDiagram
   A->>C: review save (every finding settled)
   A->>C: checkpoint shape
   C->>G: as the App: Shape vN, Changelog, Decisions, issue body, record
-  A->>C: approve shape vN
-  C-->>P: Allow? (harness permission prompt)
-  P->>C: Allow
+  A->>X: approve shape vN
+  X-->>P: Allow? (its own permission prompt)
+  P->>X: Allow
+  X->>C: approve shape vN
   C->>G: as the person: approval record
   Note over A,C: Design follows the same loop, plus wireframes
   A->>C: slice open 1, slice tests 1 --save
   A->>A: build the slice
   A->>C: slice review 1, slice review save 1, slice iterate
   C->>G: as the person: push and tag. As the App: iteration comment with evidence
-  A->>C: approve slice 1
-  C-->>P: Allow?
-  P->>C: Allow
+  A->>X: approve slice 1
+  X-->>P: Allow?
+  P->>X: Allow
+  X->>C: approve slice 1
   C->>G: as the person: slice approval, and the merge if CI is already green
 ```
 
@@ -181,7 +185,7 @@ sequenceDiagram
   participant C as CLI
   A->>X: Bash: factory-foreman approve shape v2
   X->>H: PreToolUse
-  H->>C: describe it (CLI on PATH, never the repo's copy)
+  H->>C: describe it (the plugin's own CLI, never the repo's copy)
   C->>C: write a one-time ticket, bound to this command, 10 minutes
   H-->>X: ask, with the command rewritten to carry the ticket
   X-->>P: "Approve Shape v2: AC-1…" Allow?
@@ -196,7 +200,7 @@ and hand-written records. It stops an honest agent's mistakes; an agent determin
 person and could. Modes that don't ask a person (headless, `bypassPermissions`, `dontAsk`) refuse approvals. Codex
 hooks can't ask yet, so in Codex approvals run in the person's terminal.
 
-**Decided, not built yet:** the App merges slices after the person's Allow (D44), instead of the
+**Decided, not built yet:** the App merges slices after the person's Allow (D68), instead of the
 CLI merging with the person's login and restacking the slices above itself (`commands/slice.mjs`).
 
 ## Capture
@@ -225,7 +229,8 @@ captures nothing.
 | `src/capture/` | Transcript extraction |
 | `src/state/`, `src/config/` | Local state, harness detection, config loading and validation (the schema is `factory-foreman.config.schema.json`) |
 | `src/changelog.mjs`, `src/errors.mjs`, `src/util/` | Version diffs, refusals, git and glob helpers |
-| `apm/` | The APM package: skill, agents, hooks |
+| `apm/` | The APM package: skill and agents; the hook scripts the plugin runs (`apm/guard`) |
+| `.claude-plugin/`, `hooks/`, `bin/` | The plugin: its manifest, its hooks file, and its CLI on the agent's PATH |
 
 ## Not built yet
 

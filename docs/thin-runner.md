@@ -7,6 +7,10 @@ their sources and history, are in [decisions.md](decisions.md).
 It follows the vision document "factory-foreman: vision, proposal and plan review" (12 Nov 2026), which revised
 the first draft of this plan after an independent review. Nothing below was live-tested unless it says so.
 
+> **Status, 9 Dec 2026:** this plan (M1) is paused while a working end-to-end demo comes first. Two parts changed
+> since it was written, and the sections below say so: approving is now the app's own Allow (D67), and the App
+> merges slices after that Allow (D68). The rest stands as the plan, not as a description of what's built.
+
 ## Contents
 
 1. [What we're building](#what-were-building)
@@ -284,26 +288,24 @@ There's no runner process. Four things do the job:
   card. The agent never tells the person to type or run a command.
 - The answer is recorded in the decision shape above. "Not yet" isn't asked again until the version or head
   changes. "Changes" becomes notes to work on.
-- In chat, plain words ("approve slice 2") are the same answer.
+- The answer is a decision, not the approval (D67). On "publish", the agent runs `factory-foreman approve slice <n>`
+  as one plain command, and the person's tap on the harness's own Allow is the approval.
 
 ### Merge authority
 
-- **In M1, the person merges slice PRs on GitHub.** The App authors the PRs, so the developer (or a teammate) approves
-  and merges natively, and `sync` records the merge in the trail. Nothing more is needed to start.
-- **Later, only if real use shows the need:** the App merges a slice after a recorded answer. Slices into the feature
-  branch then need one of:
-  - the person's approval from the readiness question or a card, captured by the `capture` hook and matched to the
-    slice's **patch id** (its diff against its base), so a server-side rebase of the stack doesn't invalidate it; or
-  - an approval on the slice PR by a teammate, meaning a person with write access other than the developer whose
-    login dispatches the workflow.
-
-  Then **the App performs the merge** through the publish workflow, with `PUT /pulls/{n}/merge` and `sha=` set to
-  the head it checked, so a push in between makes the merge fail. Never the agent's own `gh` command.
+- **The App merges a slice after the person's Allow (D68).** The approval is the person's tap on the harness's own
+  Allow (D67), recorded by factory-foreman against the slice PR's head. Then **the App performs the merge** through
+  the publish workflow, and only at the head that was approved, so a push in between stops it. A stacked PR refuses
+  `gh pr merge` (spike S1), so it goes through `gh stack merge` or GitHub's asynchronous merge API; how that holds
+  the merge to the approved head is tested with the App's token first. Never the agent's own `gh` command, and not the person's login.
+- **A teammate's approval** on the slice PR counts the same (D44): a person with write access other than the
+  developer whose login dispatches the workflow.
 - **The feature PR into the base branch:** GitHub's normal review and merge. A person decides.
 - **Why not an allow rule:** allow rules for `factory-foreman approve` and `factory-foreman slice merge` were tried
-  on 11 Nov; Claude Code's auto mode still blocked the agent's merges after a relayed tap ("Merge Without Review").
-  The merge has to happen outside the agent.
-- **Either way, never the agent.** If the App's merge is ever adopted and fails, the person merges on GitHub.
+  on 11 Nov; Claude Code's auto mode still blocked the agent's merges ("Merge Without Review"). The merge has to
+  happen outside the agent.
+- **Not built yet:** today `approve slice` merges with the person's own `gh` login once CI is green. Moving that
+  merge to the App comes before the M1 rebuild. If the App's merge fails, the person merges on GitHub.
 
 ### Threat model
 
@@ -325,7 +327,7 @@ authors the PRs, the person can approve them on GitHub.
 | --- | --- |
 | Publishing snapshots and deltas | Writes issue artifacts and the issue body |
 | Opening PRs | Opens slice and feature PRs, so the person can approve them on GitHub |
-| Merging slices (later) | Merges an approved slice once the recorded approval matches the slice's patch id; in M1 the person merges on GitHub |
+| Merging slices | Merges a slice after the person's Allow (D67), or a teammate's approval on GitHub, at the head that was approved (D68) |
 
 **No App key on a laptop.** The prototype kept `app.pem` in `~/.config/factory-foreman` and signed locally. That's
 gone: the key exists only as a GitHub environment secret in the publisher repo (D62), and the CLI dispatches the

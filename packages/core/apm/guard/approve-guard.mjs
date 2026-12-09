@@ -1,6 +1,6 @@
 // PreToolUse guard: an agent's shell may not approve, merge a slice, review or merge a pull request, or post a record; a
 // person does those in their own terminal. Reads the hook payload on stdin and denies (see decide). Zero deps. It stops honest mistakes, not determined ones.
-import { chatDecision, editedPaths, touchesOwnSettings } from './approve-ask.mjs'
+import { chatDecision, editedPaths, quote, ranDirectly, touchesOwnSettings, touchesPlugins } from './approve-ask.mjs'
 const SKIP = new Set([ 'env', 'command', 'exec', 'nohup', 'time', 'sudo', 'xargs', 'builtin', 'nice', 'timeout', 'watch', 'stdbuf', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}', '--' ])
 const SHELLS = new Set([ 'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish' ]); const base = (t) => t.split('/').pop()
 const VALUE = new Set([ '--issue', '--draft', '--kind', '--step', '--slice', '--findings', '--reason', '--transcript', '--session', '--event', '-R', '--repo' ])
@@ -53,9 +53,9 @@ const args = (t) => t.filter((w, i) => !w.startsWith('-') && !VALUE.has(t[i - 1]
 const GH_WRITE = (t) => !t.some((w, i) => (/^(-X|--method)$/.test(w) && /^GET$/i.test(t[i + 1])) || /^(-XGET|--method=GET)$/i.test(w)) && t.some((w, i) => (/^(-X|--method)$/.test(w) && /^(POST|PUT|PATCH|DELETE)$/i.test(t[i + 1] ?? '')) || /^(-X|--method=)(POST|PUT|PATCH|DELETE)$/i.test(w) || /^(-f|-F|--field|--raw-field|--input)$/.test(w) || /^--(field|raw-field|input)=/.test(w))
 // Why the command is denied, or null to let it run.
 export function verdict(command, depth = 0) {
-  if (Array.isArray(command)) command = command.map((w) => (/^[\w./=:@%+,-]+$/.test(w) ? w : `'${String(w).replace(/'/g, "'\\''")}'`)).join(' ')
+  if (Array.isArray(command)) command = command.map(quote).join(' ')
   if (typeof command !== 'string' || !command.trim() || depth > 4) return null
-  if (/FACTORY_FOREMAN_ASK|--ask-ticket|\.factory-foreman\/(config|asks)/.test(command)) return 'factory-foreman\'s approval tickets and the person\'s own settings are not the agent\'s to touch.'
+  if (/FACTORY_FOREMAN_ASK|--ask-ticket|\.factory-foreman\/(config|asks)/.test(command) || touchesPlugins(command)) return 'factory-foreman\'s approval tickets, its installed plugin and the person\'s own settings are not the agent\'s to touch.'
   // Records come from factory-foreman itself: a terminal approval is only as strong as this.
   const nested = []; for (const words of lex(command, nested)) {
     const t = head(words)
@@ -83,16 +83,16 @@ export function verdict(command, depth = 0) {
 // fields and runs the command); Copilot's camelCase payload gets JSON, plus exit 2 if unread.
 const COPILOT = (p) => p?.tool_input === undefined && p?.tool_name === undefined && [ 'toolName', 'toolArgs', 'toolInput' ].some((k) => p?.[k] !== undefined)
 const deny = (why, copilot, code = copilot ? 0 : 2) => ({ code, stderr: code === 2 ? why : undefined, stdout: copilot ? JSON.stringify({ permissionDecision: 'deny', permissionDecisionReason: why }) : undefined })
-export function decide(payload) {
+export function decide(payload, { harness } = {}) {
   let command = payload?.tool_input?.command ?? payload?.toolInput?.command; const args = payload?.toolArgs
   if (command === undefined && args !== undefined) { try { command = (typeof args === 'string' ? JSON.parse(args) : args)?.command } catch { command = args } }
-  if (editedPaths(payload)) return touchesOwnSettings(payload) ? deny('The person\'s own factory-foreman settings aren\'t yours to write; ask them.', COPILOT(payload)) : null; const reason = verdict(command); const chat = chatDecision(payload, command, reason, { lex }) // Claude Code asks the person
+  if (editedPaths(payload)) return touchesOwnSettings(payload) ? deny('The person\'s own factory-foreman settings aren\'t yours to write; ask them.', COPILOT(payload)) : null; const reason = verdict(command); const chat = chatDecision(payload, command, reason, { lex, harness }) // Claude Code asks the person
   return chat ? (chat.ask ? { code: 0, stdout: JSON.stringify(chat.ask) } : deny(chat.refuse, false)) : reason ? deny(`${reason} Ask the person to run it.`, COPILOT(payload)) : null
 }
 const UNREAD = 'The approve guard couldn\'t read this command, and it may approve or merge. Ask the person to run it.'
-export function run(input) { try { return decide(JSON.parse(input || '{}')) } catch { return /factory-foreman|cli\.m?js|\bgh\b/.test(input) ? deny(UNREAD, /"tool(Name|Args|Input)"/.test(input) && !/"tool_(name|input)"/.test(input), 2) : null } } // fails closed
-if (import.meta.main) {
+export function run(input, opts) { try { return decide(JSON.parse(input || '{}'), opts) } catch { return /factory-foreman|cli\.m?js|\bgh\b/.test(input) ? deny(UNREAD, /"tool(Name|Args|Input)"/.test(input) && !/"tool_(name|input)"/.test(input), 2) : null } } // fails closed
+if (ranDirectly(import.meta)) { // on any Node, so an old one still guards
   let input = ''; process.stdin.setEncoding('utf8').on('error', () => { process.stderr.write(`${UNREAD}\n`); process.exitCode = 2 }).on('data', (chunk) => { input += chunk }).on('end', () => {
-    const out = run(input); if (out?.stdout) process.stdout.write(`${out.stdout}\n`); if (out?.stderr) process.stderr.write(`${out.stderr}\n`); process.exitCode = out?.code ?? 0
+    const at = process.argv.indexOf('--harness'); const out = run(input, { harness: at === -1 ? undefined : process.argv[at + 1] }); if (out?.stdout) process.stdout.write(`${out.stdout}\n`); if (out?.stderr) process.stderr.write(`${out.stderr}\n`); process.exitCode = out?.code ?? 0
   })
 }

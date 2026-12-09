@@ -1,0 +1,6 @@
+apm_modules/
+.apm-local/
+.claude/
+.codex/
+.agents/
+apm.lock.yaml
