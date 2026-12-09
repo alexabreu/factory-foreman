@@ -83,7 +83,13 @@ jobs:
       - name: Claude Code's strict plugin check
         run: |
           npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
-          claude plugin validate --strict packages/core
+          # Strict, except the one warning about claude.ai, which refuses a bin/ folder: this plugin is for
+          # Claude Code, which puts bin/ on the agent's PATH (factory-foreman's own CLI).
+          out=$(claude plugin validate packages/core 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          found=$(echo "$out" | sed -n 's/^⚠ Found \([0-9]*\) warnings\{0,1\}:$/\1/p' | awk '{ n += $1 } END { print n + 0 }')
+          bin=$(echo "$out" | grep -c "claude.ai refuses a plugin with files in its bin/ folder" || true)
+          [ "$found" -le "$bin" ] || { echo "Plugin warnings other than the claude.ai bin/ one: $found"; exit 1; }
           claude plugin validate --strict .
       - name: Install the pinned APM, checked against tools/apm.sha256
         run: |
