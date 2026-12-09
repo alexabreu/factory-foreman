@@ -325,7 +325,7 @@ authors the PRs, the person can approve them on GitHub.
 | --- | --- |
 | Publishing snapshots and deltas | Writes issue artifacts and the issue body |
 | Opening PRs | Opens slice and feature PRs, so the person can approve them on GitHub |
-| Merging slices (later) | Merges an approved slice once the recorded approval matches the slice's patch id; in M1 the person merges on GitHub |
+| Merging slices | Merges a slice after the person's Allow (D67), or a teammate's approval on GitHub, at the head it checked (D68) |
 
 **No App key on a laptop.** The prototype kept `app.pem` in `~/.config/factory-foreman` and signed locally. That's
 gone: the key exists only as a GitHub environment secret in the publisher repo (D62), and the CLI dispatches the
@@ -390,7 +390,7 @@ The App's key never touches a developer's machine. Everything the App does runs 
 2. Create the environment with the key as its secret, limited to the default branch.
 3. Add the caller workflow, and allow access to the central workflow repo in its Actions settings.
 4. Add CODEOWNERS and the default-branch rule.
-5. Optional, only when the App's merge is adopted: add the feature-branch ruleset. It targets `factory-foreman/*` but excludes `factory-foreman/*-slice-*`;
+5. Add the feature-branch ruleset. It targets `factory-foreman/*` but excludes `factory-foreman/*-slice-*`;
    requires a pull request; restricts updates, not creations, so `start` can create the branch; and lists the App
    as a bypass actor for pull requests only, so the person's fallback merge on GitHub still works.
 
@@ -630,11 +630,11 @@ Spikes (S) and evals (Ev) come before rewrites; deletions come after their repla
 | S | **Spikes** on a scratch repo (S1–S6, below) | Each spike has a written answer in `docs/spikes.md` | 2–3 days |
 | Ev | **Eval harness**: Tessl-format scenarios, the predecessor's cases, seeded defects, at least 3 runs per variant | Current personas have a baseline score | 1–2 days |
 | P | **Prompts**: implementer brief; clarifying protocol; evidence bar, synthesis and finding outcomes; per-criterion feature verdict; SKILL.md trimmed. Then merge PR #12 with these | Precision up and recall not down against the baseline | 2 days |
-| M1 | **Stacks and the trail**: setup (environment, App install, CODEOWNERS); the publish workflow and the trail-branch schemas; `start`; slice branches through `gh stack` and PRs opened by the App, merged by the person on GitHub; `publish` and `revise` with deltas and drafted reasons; feed-forward notes and proposals in the ledger; demo contracts; the `ready` hook and question; guard records instead of denying; tickets and restack deleted | A sample feature goes through Shape, Design, two slices and one Design revision, with every step in the trail | 3–4 days |
+| M1 | **Stacks and the trail**: setup (environment, App install, CODEOWNERS); the publish workflow and the trail-branch schemas; `start`; slice branches through `gh stack` and PRs opened by the App, and merged by the App after the person's Allow (D67, D68); `publish` and `revise` with deltas and drafted reasons; feed-forward notes and proposals in the ledger; demo contracts; the `ready` hook and question; guard records instead of denying; tickets and restack deleted | A sample feature goes through Shape, Design, two slices and one Design revision, with every step in the trail | 3–4 days |
 | First real feature | The first real feature after M1, ideally one that revises its Design | What hurts decides M2 and M3 | — |
 | M2 | **Evidence**: the local agent-browser capture (base and head, screenshots, recording, visual delta) pushed to a hidden ref and attached to the slice's issue artifact and PR by the publish workflow; the Verification artifact; green-at-head from the repo CI's report or the trail; the optional AC-check job; feature PR with the verdict and plan history | A reviewer sees each criterion pass and the before/after without leaving the PR | 2–3 days |
 | M3 | **Trail on GitHub and sync**: Decisions and Changelog as they happen; provenance capture and footers; `sync` with ETags; `resume` and `doctor` | A GitHub comment shows up in the next session as a finding; every record shows its provenance | 2–3 days |
-| M4 | **Profiles and polish**: profile-web-components; templates with the publish check; OpenSpec archive; cost budgets. The App merging slices after a recorded answer only if real use asked for it (ruleset with bypass, patch-id matching) | A second repo extends the profile and gets its standards and demos | 2–3 days |
+| M4 | **Profiles and polish**: profile-web-components; templates with the publish check; OpenSpec archive; cost budgets | A second repo extends the profile and gets its standards and demos | 2–3 days |
 
 Spikes:
 
@@ -668,6 +668,41 @@ is the test; which one is to be chosen, and the flight-components feature consid
 | Provenance formats | Internal transcript formats change | `unknown` over guessing; fixtures per version |
 | Prompt changes making things worse | Borrowed text may not fit | Eval baseline before P |
 | Scope | A lot is planned | Milestones in order; nothing from a later one starts early |
+
+## Speed and tokens
+
+The developer has to feel the factory is responsive: they see progress, and they get something to react to
+quickly. Every place below either cuts waiting or cuts tokens, and provenance measures both.
+
+**What we've measured so far** (eval runs, 12 Nov): a code review of a small public case takes about 20 s on Claude
+Code and 60–110 s on Codex; a review of a larger private diff takes about 4 minutes. dev-team's experiments found
+that splitting tester from implementer cost about 3× for no gain (D46).
+
+| Where | What to do | Saves |
+| --- | --- | --- |
+| Clarify and Shape | Ask the few questions that matter up front, with defaults, so nothing is rebuilt later; show drafts in short pieces the developer can react to | Rework, the costliest tokens |
+| Slice size | Keep slices small (400 lines), so each build and review cycle is short and gives feedback often | Waiting |
+| Reviews | Run reviewers in parallel as subagents; the slice reviewer reads only what the change touches. The second opinion runs on every slice (D49), in parallel with it, so it adds tokens but little waiting; settled findings never come back, which keeps later rounds short | Tokens and wall time |
+| Review rounds | A later round re-reads only what changed and its own earlier findings; refuted or declined findings never come back; `rulings.md` stops repeat questions | Tokens |
+| Context | Give reviewers the file list and the slice's diff plus short notes from earlier slices, and let them open files as needed, instead of pasting the whole feature; keep the persona and Design as a stable prompt prefix so prompt caching applies | Tokens |
+| Models | A small fast model for mechanical steps (decision capture, formatting, the publish check, grading); the strongest model for implementing and reviewing; choose per step from eval scores, the cheapest that clears the bar | Tokens and time |
+| Checks | Fast local checks first (types, lint, red-at-base), heavy ones in the repo's CI; agent-browser only for slices with a visual checkpoint | Waiting |
+| Publishing | Dispatch the publish workflow and carry on; `sync` reports the result later, so the session never waits on GitHub | Waiting |
+| Stacks | While CI runs on slice k, the agent can start slice k+1 on top of it | Waiting |
+| Progress | Short progress lines during long steps ("slice 2: 3 of 5 tests green"); the status line shows stage, tokens and time so far; every readiness question shows the slice's tokens and time, and a slice well over its usual cost is called out (D50) | The feeling of waiting |
+| Small changes | The fast path (D47): Clarify, a short Shape and one slice, no Design or slicing | Whole stages |
+| Away time | Slices keep building ahead, up to two unapproved, with readiness questions queued (D48) | Idle time |
+| Measuring | Provenance records tokens and wall time per step, so the slow and costly steps are visible; evals record time per run, and a prompt change is judged on cost as well as quality | Guesswork |
+
+## Gaps still open
+
+Not in a decision yet (the rest are in [decisions.md](decisions.md)); each goes into the milestone noted.
+
+- **Hook parity** across Claude Code, Codex and VS Code beyond D56 and D71 (S4).
+- **Tests shown red first and mapped to criteria** in the slice PR, so a reviewer sees each test fail before and pass after (M2).
+- **Evals per persona**, not only the code reviewer (Ev, then each milestone).
+- **An axe accessibility audit** in slice review (P); security review is D55 and D58.
+- **Non-UI evidence:** HTTP transcripts and recorded commands for API, CLI and library slices (M4).
 
 ## Working agreements
 
