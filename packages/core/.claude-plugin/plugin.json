@@ -1,6 +1,6 @@
 {
   "name": "factory-foreman",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.9",
   "description": "Checkpoints for agent-built features on GitHub issues: approve with Claude Code's own Allow",
   "author": {
     "name": "Alex Abreu"
