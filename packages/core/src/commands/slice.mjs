@@ -18,11 +18,12 @@ import { buildMedia, publishMedia } from '../media/media.mjs'
 import { CONFIG_FILE, loadConfig } from '../config/load.mjs'
 import { evidenceSection, loadProviders } from '../evidence/providers.mjs'
 import { Refusal } from '../errors.mjs'
-import { isApproved, sliceApprovers } from '../issue/records.mjs'
+import { isApproved } from '../issue/records.mjs'
 import { inert, setSection, updateBody } from '../issue/sections.mjs'
 import { SLICE_REVIEW_OUTPUT, checkSettlements, namedFindings } from '../review/briefs.mjs'
 import { runChecks } from '../slices/checks.mjs'
 import { acGate } from '../slices/gate.mjs'
+import { GREEN, ciRan, sliceMergeGate } from '../slices/merge-gate.mjs'
 import { acsIn, issueBranch, iterationTag, sliceBranch, slicePlan } from '../slices/plan.mjs'
 import { SET_PREVIEW, checkShowScript, replayShowScripts } from '../slices/show.mjs'
 import { loadSlice, postSliceRecord, writeSlice } from '../slices/state.mjs'
@@ -468,10 +469,6 @@ async function pushIteration(ctx, { n, s, slice, tip, github, config, reviewers,
 }
 
 // ── merge (a person: in their chat when the harness asks them, or in their terminal) ─────────────────────────────────
-const WRITE = new Set([ 'admin', 'maintain', 'write' ])
-// Skipped and neutral checks don't block a merge, but they aren't CI that ran: one check must succeed.
-export const GREEN = new Set([ 'success', 'neutral', 'skipped' ])
-export const ciRan = (checks) => checks.some((c) => c.state === 'success')
 // One line on CI at a head, for cards.
 export function ciSummary(checks) {
   if (!checks.length) return 'no CI yet'
@@ -512,25 +509,8 @@ export async function mergeChecks(ctx, github, n, s, { readOnly = false, approve
   if (pr.state !== 'OPEN' && pr.state !== 'MERGED') throw new Refusal(`#${slice.pr} is ${pr.state.toLowerCase()}.`)
   if (!slice.iterations?.some((it) => it.head === sha)) throw new Refusal(`#${slice.pr}'s head ${short(sha)} isn't an iteration; ${pr.state === 'MERGED' ? `it was merged on GitHub outside the slice's checks. Record it by hand.` : `run factory-foreman slice iterate ${s} on it first.`}`)
   // The same gates whether it's merged here or was merged on GitHub already.
-  const reviews = await github.prReviews(slice.pr)
-  const latest = new Map()
-  for (const r of reviews) if (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED' || r.state === 'DISMISSED') latest.set(r.login, r)
-  const blocking = [ ...latest.values() ].filter((r) => r.state === 'CHANGES_REQUESTED')
   const where = pr.state === 'MERGED' ? ' (it was merged on GitHub; record it by hand if that was right)' : ''
-  if (blocking.length) throw new Refusal(`@${blocking.map((r) => r.login).join(', @')} requested changes on #${slice.pr}${where}.`)
-  const approvers = []
-  for (const r of latest.values()) if (r.state === 'APPROVED' && r.commit === sha && r.type !== 'Bot' && WRITE.has(await github.permission(r.login))) approvers.push(r.login)
-  // GitHub won't let a PR's author approve it, so a person may approve the head
-  // with factory-foreman approve slice instead, unless a second approver is required.
-  const second = ctx.config().approvals.requireSecondApprover
-  if (!second && approved?.head === sha && !approvers.includes(approved.login)) approvers.push(approved.login)
-  if (!second) for (const login of await sliceApprovers(await github.comments(slice.pr), { permission: (l) => github.permission(l), repo: github.repo, issue: n, slice: s, pr: slice.pr, head: sha })) if (!approvers.includes(login)) approvers.push(login)
-  if (!approvers.length) throw new Refusal(`#${slice.pr} isn't approved at its head ${short(sha)} by someone with write access${second ? ' in a GitHub review (this repo requires a second approver)' : `: approve it on GitHub, or, if you opened it, run factory-foreman approve slice ${s}`}. An approval of an earlier commit doesn't count${where}.`)
-  const checks = await github.checksAt(sha)
-  const red = checks.filter((c) => !GREEN.has(c.state))
-  if (!checks.length) throw new Refusal(`No CI has reported on ${short(sha)} yet; merge once it's green${where}.`)
-  if (red.length) throw new Refusal(`CI isn't green at ${short(sha)}: ${red.map((c) => `${c.name} (${c.state})`).join(', ')}${where}.`)
-  if (!ciRan(checks)) throw new Refusal(`No CI check succeeded at ${short(sha)}: ${checks.map((c) => `${c.name} (${c.state})`).join(', ')}. Merge once one has run and passed${where}.`)
+  const { approvers, checks } = await sliceMergeGate(github, { issue: n, slice: s, pr: slice.pr, head: sha, second: ctx.config().approvals.requireSecondApprover, approved, where })
   return { slice, pr, sha, approvers, checks }
 }
 
@@ -545,7 +525,9 @@ export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = n
     return { out: `#${slice.pr} was already merged at ${short(sha)}; recorded it.${restacked.length ? ` Slice ${restacked.join(', ')} now targets ${slice.base.branch}.` : ''}`, json: { slice: s, sha, restacked } }
   }
   if (pr.isDraft) await github.markReady(slice.pr)
-  await github.mergePr(slice.pr, sha)
+  // The App merges it through the publish workflow, which checks the approval and CI
+  // again and merges only this head (D68): never the developer's own login.
+  await github.mergeSlice({ issue: n, slice: s, pr: slice.pr, sha })
   const merged = writeSlice(ctx.stateDir(), { ...slice, state: 'merged', merged: { sha, at: ctx.now().toISOString() } })
   await postSliceRecord(github, { issue: n, slice: merged, text: `**Slice ${s} merged** at ${short(sha)} into ${slice.base.branch}${how}.` })
   const restacked = await restack(ctx, github, n, s, slice)

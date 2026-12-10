@@ -132,9 +132,14 @@ export function createGitHub({ repo, run: gh, publish = null, botLogin }) {
       return (out.workflow_runs ?? []).map((r) => ({ name: r.name, url: r.html_url, state: r.status }))
     },
 
-    // Merges exactly that commit: GitHub refuses if the head has moved on.
-    async mergePr(n, sha) {
-      return json(await run([ 'api', '-X', 'PUT', `repos/${repo}/pulls/${n}/merge`, '-f', `sha=${sha}`, '-f', 'merge_method=merge' ]))
+    // The App merges a slice PR at exactly that head (D68): the publish workflow
+    // checks the approval and CI again first. Waits for it, so the merge is done here.
+    async mergeSlice({ issue, slice, pr, sha }) {
+      const merged = app({ op: 'merge-slice', issue, slice, pr, sha })
+      await publish.flush()
+      const result = await merged
+      if (result?.merged !== sha) throw new Error(`The publish run didn't report #${pr} merged at ${sha.slice(0, 7)}.`)
+      return result
     },
 
     async markReady(n) {

@@ -80,13 +80,14 @@ export function fakeGitHub({ repo = 'owner/sandbox', botLogin = 'foreman[bot]', 
         async prReviews(n) { return get(n).pr.reviews.map((r) => ({ ...r })) },
         async checksAt(sha) { return (world.checks?.get(sha) ?? []).map((c) => ({ ...c })) },
         async runsFor(sha) { return (world.runs?.get(sha) ?? []).map((r) => ({ ...r })) },
-        async mergePr(n, sha) {
+        // The App merges, as the publish workflow would: only that head (D68).
+        async mergeSlice({ issue, slice, pr: n, sha }) {
           const pr = await this.pr(n)
-          if (pr.headRefOid !== sha) throw Object.assign(new Error('gh api failed: Head branch was modified. Review and try the merge again.'), { stderr: 'HTTP 409: Head branch was modified' })
+          if (pr.headRefOid !== sha) throw new Error(`Publishing as the App stopped after 0 of 1 write(s): merge-slice on #${issue} failed: #${n}'s head moved`)
           get(n).state = 'MERGED'
-          get(n).pr.merged = { sha, by: viewer }
-          log.push({ op: 'mergePr', n, sha, by: viewer })
-          return { sha: `merge-of-${sha.slice(0, 7)}`, merged: true }
+          get(n).pr.merged = { sha, by: botLogin }
+          log.push({ op: 'mergeSlice', issue, slice, n, sha, by: botLogin })
+          return { merged: sha }
         },
         async markReady(n) { get(n).pr.draft = false; log.push({ op: 'ready', n, by: viewer }) },
         async setPrBase(n, base) { get(n).pr.base = base; log.push({ op: 'setPrBase', n, base, by: viewer }) },

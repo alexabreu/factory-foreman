@@ -212,8 +212,9 @@ asked (its payload has no call id; of two identical calls at once, one Approve a
 (`CODEX_TOOL_CALL_ID`) and uses up its ticket only if it was asked, so a missing rule, "Approve for me" (Codex's
 automatic reviewer answers), Full access or an earlier "for this session" answer all refuse.
 
-**Decided, not built yet:** the App merges slices after the person's Allow (D68), instead of the
-CLI merging with the person's login and restacking the slices above itself (`commands/slice.mjs`).
+**Merges (D68):** after the person's Allow, the App merges the slice through the publish workflow, which
+checks the slice's approval again (`slices/merge-gate.mjs`, shared with the CLI, which also checks CI) and merges only the
+approved head. The CLI still restacks the slices above with the person's login (`commands/slice.mjs`).
 
 ## Capture
 

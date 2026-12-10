@@ -4,6 +4,7 @@ import { Refusal } from '../src/errors.mjs'
 import { createGitHub } from '../src/github/gh.mjs'
 import { checkBatch, publishQueue } from '../src/github/publish.mjs'
 import { publishRun } from '../src/github/publish-run.mjs'
+import { recordComment } from '../src/issue/records.mjs'
 
 function recorder(outputs = {}) {
   const calls = []
@@ -170,7 +171,7 @@ test('a complete clean result counts even when watching the run failed', async (
   assert.equal(await gh.createArtifact(7, 'Shape', 'x'), 40)
 })
 
-test('the publish workflow takes only the four writes, each with its own fields, for its own repo', () => {
+test('the publish workflow takes only the writes it makes, each with its own fields, for its own repo', () => {
   const ok = { version: 1, repo: 'o/r', ops: [ { op: 'comment', issue: 7, body: 'x' } ] }
   assert.equal(checkBatch(ok, 'o/r').length, 1)
   assert.throws(() => checkBatch(ok, 'o/other'), /is for o\/r, not o\/other/)
@@ -324,4 +325,88 @@ test('ensureTag creates a tag, accepts one already at that commit through an ann
   assert.equal(calls.length, 1)
   ;({ gh } = make([ fail('HTTP 422: Reference already exists'), fail('HTTP 404: Not Found') ]))
   await assert.rejects(gh.ensureTag('t', C), /Reference already exists/)
+})
+
+// A slice merge in the workflow (D68): the App checks the slice PR, its approval and
+// CI itself, then merges through the asynchronous merge API held to that head.
+function mergeWorld({ pr = {}, records = 'ana', reviews = [], config = null, ci = 'success', merge = 'merged', landed = true, head = 'f'.repeat(40) } = {}) {
+  const H = 'f'.repeat(40)
+  const op = { op: 'merge-slice', issue: 7, slice: 1, pr: 9, sha: H }
+  const world = appWorld({ ops: [ op ] })
+  let merged = false
+  const record = (login, at = H) => ({ id: 1, user: { login, type: 'User' }, body: recordComment('Approved **slice 1**.', { type: 'slice-approval', repo: 'o/r', issue: 7, slice: 1, pr: 9, head: at, approver: login }) })
+  const inner = world.run
+  world.run = async (args, o = {}) => {
+    const line = args.join(' ')
+    if (line.startsWith('pr view 9')) {
+      world.calls.push({ args })
+      return JSON.stringify({ number: 9, state: merged ? 'MERGED' : 'OPEN', isDraft: false, headRefName: 'factory-foreman/7-slice-1', headRefOid: head, baseRefName: 'factory-foreman/7', ...pr })
+    }
+    if (line.includes('/contents/factory-foreman.config.json')) {
+      world.calls.push({ args })
+      if (!config) throw Object.assign(new Error('gh failed'), { stderr: 'gh: Not Found (HTTP 404)' })
+      return Buffer.from(JSON.stringify(config)).toString('base64')
+    }
+    if (line.includes('pulls/9/reviews')) return JSON.stringify([ reviews ])
+    if (line.includes('issues/9/comments')) return JSON.stringify([ records ? [ record(...[].concat(records)) ] : [] ])
+    if (line.includes('/check-runs')) return JSON.stringify([ { check_runs: [ { name: 'ci', status: 'completed', conclusion: ci } ] } ])
+    if (line.includes('/commits/') && line.endsWith('/status')) return '{}'
+    if (line.includes('pulls/9/merge-async/u1')) { world.calls.push({ args }); if (merge === 'merged' && landed) merged = true; return JSON.stringify({ status: merge, details: {} }) }
+    if (line.includes('pulls/9/merge-async')) { world.calls.push({ args, input: o.input }); return JSON.stringify({ status: 'pending', details: { uuid: 'u1' } }) }
+    return inner(args, o)
+  }
+  return { ...world, H }
+}
+const asyncMerges = (calls) => calls.filter((c) => c.args.includes('PUT'))
+
+test('merge-slice: the App merges an approved slice PR into its issue branch, only at that head', async () => {
+  // CI isn't read here (the App can't read checks): red CI is the CLI's refusal.
+  const { calls, run, env, H } = mergeWorld({ ci: 'failure' })
+  const out = await publishRun({ env, run, log: () => {}, sleep: async () => {} })
+  assert.deepEqual(out.results, [ { op: 'merge-slice', merged: H } ])
+  const [ put ] = asyncMerges(calls)
+  assert.deepEqual(put.args.slice(0, 5), [ 'api', '-H', 'X-GitHub-Api-Version: 2026-03-10', '-X', 'PUT' ])
+  assert.equal(put.args[5], 'repos/o/r/pulls/9/merge-async')
+  assert.deepEqual(JSON.parse(put.input), { sha: H, merge_method: 'merge', merge_action: 'direct_merge' })
+  // A teammate's review of that head counts the same as an approval record.
+  const reviewed = mergeWorld({ records: null, reviews: [ { user: { login: 'ben', type: 'User' }, state: 'APPROVED', commit_id: 'f'.repeat(40) } ] })
+  assert.equal((await publishRun({ env: reviewed.env, run: reviewed.run, log: () => {}, sleep: async () => {} })).results[0].merged, H)
+})
+
+test('merge-slice: the App refuses, before asking GitHub to merge, anything but an approved slice PR at that head', async () => {
+  for (const [ world, why ] of [
+    [ mergeWorld({ records: null }), /isn't approved at its head fffffff/ ],
+    [ mergeWorld({ records: [ 'ana', 'd'.repeat(40) ] }), /isn't approved at its head/ ],
+    [ mergeWorld({ head: 'e'.repeat(40) }), /head is eeeeeee, not fffffff/ ],
+    [ mergeWorld({ pr: { headRefName: 'factory-foreman/7-slice-2' } }), /not slice 1 of #7 into factory-foreman\/7/ ],
+    // Stacked on the slice below: the async API would merge that one too.
+    [ mergeWorld({ pr: { baseRefName: 'factory-foreman/7-slice-0' } }), /not slice 1 of #7 into factory-foreman\/7/ ],
+    [ mergeWorld({ pr: { baseRefName: 'main', headRefName: 'feature' } }), /not slice 1/ ],
+    [ mergeWorld({ pr: { isDraft: true } }), /is a draft/ ],
+    [ mergeWorld({ pr: { state: 'CLOSED' } }), /is closed/ ],
+    [ mergeWorld({ reviews: [ { user: { login: 'ben', type: 'User' }, state: 'CHANGES_REQUESTED', commit_id: 'f'.repeat(40) } ] }), /@ben requested changes on #9/ ],
+    // The repo's own config asks for a second approver: an approval record doesn't count.
+    [ mergeWorld({ config: { approvals: { requireSecondApprover: true } } }), /requires a second approver/ ],
+  ]) {
+    await assert.rejects(publishRun({ env: world.env, run: world.run, log: () => {}, sleep: async () => {} }), why)
+    assert.equal(asyncMerges(world.calls).length, 0, String(why))
+  }
+})
+
+test('merge-slice: a merge GitHub doesn\'t finish fails the write', async () => {
+  const { run, env } = mergeWorld({ merge: 'failed' })
+  await assert.rejects(publishRun({ env, run, log: () => {}, sleep: async () => {} }), /merge-slice on #7 failed: GitHub's merge of #9 ended failed/)
+  // GitHub saying merged isn't enough: the PR must be merged, at that head.
+  const unmerged = mergeWorld({ landed: false })
+  await assert.rejects(publishRun({ env: unmerged.env, run: unmerged.run, log: () => {}, sleep: async () => {} }), /#9 is open at fffffff after the merge, not merged at fffffff/)
+  // One still pending at the deadline fails too, and isn't reported merged.
+  const slow = mergeWorld({ merge: 'pending' })
+  let t = 0
+  await assert.rejects(publishRun({ env: slow.env, run: slow.run, log: () => {}, sleep: async () => {}, now: () => (t += 60_000) }), /ended pending/)
+})
+
+test('a batch refuses a bad merge-slice write', () => {
+  const good = { op: 'merge-slice', issue: 7, slice: 1, pr: 9, sha: 'f'.repeat(40) }
+  assert.ok(checkBatch({ version: 1, repo: 'o/r', ops: [ good ] }, 'o/r'))
+  for (const bad of [ { sha: 'abc' }, { slice: 0 }, { pr: '9' }, { method: 'squash' } ]) assert.throws(() => checkBatch({ version: 1, repo: 'o/r', ops: [ { ...good, ...bad } ] }, 'o/r'), /bad (sha|slice|pr)|doesn't take: method/, JSON.stringify(bad))
 })

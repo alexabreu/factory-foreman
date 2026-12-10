@@ -9,12 +9,18 @@
 //   ACTOR   who dispatched the run (github.actor)
 //   RUN_URL this run, for the results
 import { pathToFileURL } from 'node:url'
+import { CONFIG_FILE } from '../config/load.mjs'
+import { sliceMergeGate } from '../slices/merge-gate.mjs'
+import { issueBranch, sliceBranch } from '../slices/plan.mjs'
 import { createGitHub, ghRunner } from './gh.mjs'
 import { BATCH_REF, PUBLISHER, REPO, checkBatch, mediaMessage } from './publish.mjs'
 
 const WRITE = new Set([ 'admin', 'maintain', 'write' ])
+// The asynchronous merge API (the one that merges stacked PRs) is in this REST API version.
+const MERGE_API = [ '-H', 'X-GitHub-Api-Version: 2026-03-10' ]
+const MERGE_WAIT = 5 * 60_000
 
-export async function publishRun({ env, run = ghRunner({ env }), log = console.log }) {
+export async function publishRun({ env, run = ghRunner({ env }), log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now }) {
   const { REPO: repo, REF: ref, SHA: sha, ACTOR: actor, RUN_URL: runUrl = '' } = env
   if (!REPO.test(repo ?? '')) throw new Error('REPO isn\'t owner/name.')
   const id = BATCH_REF.exec(ref ?? '')?.[1]
@@ -58,6 +64,43 @@ export async function publishRun({ env, run = ghRunner({ env }), log = console.l
     return { commit: op.commit }
   }
 
+  // A slice merge (D68): the CLI's checks, made again here as the App, so a batch
+  // merges only a slice PR into its issue branch, at the head that was approved.
+  // CI is the CLI's check alone: the App has no permission to read checks or
+  // commit statuses. GitHub holds the merge to that head too.
+  async function mergeSlice(op) {
+    const pr = await github.pr(op.pr)
+    if (pr.state !== 'OPEN' || pr.isDraft) throw new Error(`#${op.pr} is ${pr.isDraft ? 'a draft' : String(pr.state).toLowerCase()}`)
+    if (pr.headRefName !== sliceBranch(op.issue, op.slice) || pr.baseRefName !== issueBranch(op.issue)) throw new Error(`#${op.pr} is ${pr.headRefName} into ${pr.baseRefName}, not slice ${op.slice} of #${op.issue} into ${issueBranch(op.issue)}`)
+    if (pr.headRefOid !== op.sha) throw new Error(`#${op.pr}'s head is ${String(pr.headRefOid).slice(0, 7)}, not ${op.sha.slice(0, 7)}`)
+    const second = (await configAt(pr.baseRefName))?.approvals?.requireSecondApprover === true
+    await sliceMergeGate(github, { issue: op.issue, slice: op.slice, pr: op.pr, head: op.sha, second, ci: false })
+    const started = await api([ ...MERGE_API, '-X', 'PUT', `repos/${repo}/pulls/${op.pr}/merge-async`, '--input', '-' ], { sha: op.sha, merge_method: 'merge', merge_action: 'direct_merge' })
+    let status = started
+    const until = now() + MERGE_WAIT
+    while (status?.status === 'pending' && now() < until) {
+      await sleep(3000)
+      status = await api([ ...MERGE_API, `repos/${repo}/pulls/${op.pr}/merge-async/${started.details?.uuid}` ])
+    }
+    if (status?.status !== 'merged') throw new Error(`GitHub's merge of #${op.pr} ended ${status?.status ?? 'without a status'}: ${JSON.stringify(status?.details ?? {})}`)
+    // Merged, and at the head that was approved.
+    const after = await github.pr(op.pr)
+    if (after.state !== 'MERGED' || after.headRefOid !== op.sha) throw new Error(`#${op.pr} is ${String(after.state).toLowerCase()} at ${String(after.headRefOid).slice(0, 7)} after the merge, not merged at ${op.sha.slice(0, 7)}`)
+    return { merged: op.sha }
+  }
+
+  // The target repo's own config file at a branch, without presets: only for
+  // approvals.requireSecondApprover. No file is the defaults.
+  async function configAt(branch) {
+    try {
+      const content = (await run([ 'api', `repos/${repo}/contents/${CONFIG_FILE}?ref=${encodeURIComponent(branch)}`, '--jq', '.content' ])).replace(/\s/g, '')
+      return JSON.parse(Buffer.from(content, 'base64').toString('utf8'))
+    } catch (error) {
+      if (/HTTP 404|Not Found/.test(error.stderr ?? '')) return null
+      throw error
+    }
+  }
+
   const results = []
   let error = null
   for (const op of ops) {
@@ -67,6 +110,7 @@ export async function publishRun({ env, run = ghRunner({ env }), log = console.l
       else if (op.op === 'comment') result = await github.comment(op.issue, op.body, 'user')
       else if (op.op === 'create-artifact') result = { artifact: await github.createArtifact(op.issue, op.name, op.body, 'user') }
       else if (op.op === 'store-media') result = await storeMedia(op)
+      else if (op.op === 'merge-slice') result = await mergeSlice(op)
       else await github.editArtifact(op.issue, op.artifact, op.body, 'user')
       results.push({ op: op.op, ...result })
       log(`${results.length}. ${op.op} on #${op.issue}: done`)

@@ -296,8 +296,8 @@ There's no runner process. Four things do the job:
 - **The App merges a slice after the person's Allow (D68).** The approval is the person's tap on the harness's own
   Allow (D67), recorded by factory-foreman against the slice PR's head. Then **the App performs the merge** through
   the publish workflow, and only at the head that was approved, so a push in between stops it. A stacked PR refuses
-  `gh pr merge` (spike S1), so it goes through `gh stack merge` or GitHub's asynchronous merge API; how that holds
-  the merge to the approved head is tested with the App's token first. Never the agent's own `gh` command, and not the person's login.
+  `gh pr merge` (spike S1), so it goes through GitHub's asynchronous merge API, with the approved head as its
+  `sha` (built 10 Dec; the workflow checks the approval again first). Never the agent's own `gh` command, and not the person's login.
 - **A teammate's approval** on the slice PR counts the same (D44): a person with write access other than the
   developer whose login dispatches the workflow.
 - **The feature PR into the base branch:** GitHub's normal review and merge. A person decides.

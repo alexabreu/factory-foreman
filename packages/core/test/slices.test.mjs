@@ -495,7 +495,7 @@ test('slice merge: a person merges the iterated head once approved there and CI 
   world.checks = new Map([ [ second, [ { name: 'CI', state: 'success' } ] ] ])
   const merged = ok(await ben.run('slice', 'merge', '1'))
   assert.match(merged.out, /Merged slice 1 .* at [0-9a-f]{7} into factory-foreman\/7\. Slice 2 now targets factory-foreman\/7/)
-  assert.deepEqual(pr1.pr.merged, { sha: second, by: 'ben' })
+  assert.deepEqual(pr1.pr.merged, { sha: second, by: 'foreman[bot]' })
   assert.equal(pr1.pr.draft, false)
   assert.equal(prOf('factory-foreman/7-slice-2').pr.base, 'factory-foreman/7')
   assert.match(world.issues.get(7).body, /- \[x\] 1\. Counter \(AC-1\) — #\d+/)
@@ -552,7 +552,7 @@ test('approve slice: the PR author approves its head in their terminal, and slic
   assert.match((await strict.run('slice', 'merge', '1')).err, /in a GitHub review \(this repo requires a second approver\)/)
   const merged = ok(await anaHere.run('slice', 'merge', '1'))
   assert.match(merged.out, /Merged slice 1/)
-  assert.deepEqual(pr1.pr.merged, { sha: second, by: 'ana' })
+  assert.deepEqual(pr1.pr.merged, { sha: second, by: 'foreman[bot]' })
 })
 
 test('chat approval: the hook\'s describe run writes a one-shot ticket; the allowed run uses it, approves and merges', async () => {
@@ -589,7 +589,7 @@ test('chat approval: the hook\'s describe run writes a one-shot ticket; the allo
   const again = JSON.parse(ok(await hook.run('approve', 'slice', '1', '--ask-ticket', 'toolu_2')).out)
   const allowed = ok(await inChat({ ...agentEnv, FACTORY_FOREMAN_ASK: again.nonce }).run('approve', 'slice', '1'))
   assert.match(allowed.out, /Approved slice 1 .* Merged slice 1/)
-  assert.deepEqual(pr1.pr.merged, { sha: head, by: 'ana' })
+  assert.deepEqual(pr1.pr.merged, { sha: head, by: 'foreman[bot]' })
   const approval = pr1.comments.find((c) => c.login === 'ana')
   assert.deepEqual(JSON.parse(approval.body.match(/record (\{.*\}) -->/)[1]).via, 'claude-code-ask')
   assert.match(pr1.comments.at(-1).body, /Slice 1 merged.* \(confirmed in the chat\)/)
