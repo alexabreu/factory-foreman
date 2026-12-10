@@ -70,7 +70,7 @@ export function fakeGitHub({ repo = 'owner/sandbox', botLogin = 'foreman[bot]', 
           const i = get(n)
           if (!i?.pr) return null
           const sha = world.gitDir ? spawnSync('git', [ '--git-dir', world.gitDir, 'rev-parse', `refs/heads/${i.pr.head}` ], { encoding: 'utf8' }).stdout.trim() : null
-          return { number: n, url: i.url, state: i.state, isDraft: i.pr.draft, headRefName: i.pr.head, headRefOid: i.pr.merged?.sha ?? sha, baseRefName: i.pr.base, author: { login: i.pr.author } }
+          return { number: n, url: i.url, state: i.state, isDraft: i.pr.draft, isCrossRepository: Boolean(i.pr.fork), headRefName: i.pr.head, headRefOid: i.pr.merged?.sha ?? sha, baseRefName: i.pr.base, author: { login: i.pr.author } }
         },
         async prForBranch(branch) {
           const all = [ ...issues.values() ].filter((x) => x.pr?.head === branch && !x.pr.fork)
@@ -84,6 +84,8 @@ export function fakeGitHub({ repo = 'owner/sandbox', botLogin = 'foreman[bot]', 
         async mergeSlice({ issue, slice, pr: n, sha }) {
           const pr = await this.pr(n)
           if (pr.headRefOid !== sha) throw new Error(`Publishing as the App stopped after 0 of 1 write(s): merge-slice on #${issue} failed: #${n}'s head moved`)
+          if (pr.isCrossRepository) throw new Error(`Publishing as the App stopped after 0 of 1 write(s): merge-slice on #${issue} failed: #${n} comes from a fork`)
+          if (pr.isDraft) { get(n).pr.draft = false; log.push({ op: 'ready', n, by: botLogin }) }
           get(n).state = 'MERGED'
           get(n).pr.merged = { sha, by: botLogin }
           log.push({ op: 'mergeSlice', issue, slice, n, sha, by: botLogin })

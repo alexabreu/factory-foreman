@@ -101,7 +101,7 @@ export function createGitHub({ repo, run: gh, publish = null, botLogin }) {
     },
 
     async pr(n) {
-      return json(await run([ 'pr', 'view', String(n), ...R, '--json', 'number,url,state,isDraft,headRefName,headRefOid,baseRefName,author' ]))
+      return json(await run([ 'pr', 'view', String(n), ...R, '--json', 'number,url,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,author' ]))
     },
 
     // This repo's own pull request for a branch: an open one first, then a merged
@@ -133,7 +133,7 @@ export function createGitHub({ repo, run: gh, publish = null, botLogin }) {
     },
 
     // The App merges a slice PR at exactly that head (D68): the publish workflow
-    // checks the approval and CI again first. Waits for it, so the merge is done here.
+    // checks the approval again and marks it ready. Waits for it, so the merge is done here.
     async mergeSlice({ issue, slice, pr, sha }) {
       const merged = app({ op: 'merge-slice', issue, slice, pr, sha })
       await publish.flush()

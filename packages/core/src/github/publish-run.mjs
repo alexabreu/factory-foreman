@@ -65,23 +65,35 @@ export async function publishRun({ env, run = ghRunner({ env }), log = console.l
   }
 
   // A slice merge (D68): the CLI's checks, made again here as the App, so a batch
-  // merges only a slice PR into its issue branch, at the head that was approved.
+  // merges only a slice PR (not a fork's) into its issue branch, at the head that
+  // was approved. The base must be the issue branch: the asynchronous merge API
+  // also merges every open PR below a stacked one.
   // CI is the CLI's check alone: the App has no permission to read checks or
   // commit statuses. GitHub holds the merge to that head too.
   async function mergeSlice(op) {
     const pr = await github.pr(op.pr)
-    if (pr.state !== 'OPEN' || pr.isDraft) throw new Error(`#${op.pr} is ${pr.isDraft ? 'a draft' : String(pr.state).toLowerCase()}`)
+    if (pr.state !== 'OPEN') throw new Error(`#${op.pr} is ${String(pr.state).toLowerCase()}`)
+    if (pr.isCrossRepository !== false) throw new Error(`#${op.pr} comes from a fork`)
     if (pr.headRefName !== sliceBranch(op.issue, op.slice) || pr.baseRefName !== issueBranch(op.issue)) throw new Error(`#${op.pr} is ${pr.headRefName} into ${pr.baseRefName}, not slice ${op.slice} of #${op.issue} into ${issueBranch(op.issue)}`)
     if (pr.headRefOid !== op.sha) throw new Error(`#${op.pr}'s head is ${String(pr.headRefOid).slice(0, 7)}, not ${op.sha.slice(0, 7)}`)
-    const second = (await configAt(pr.baseRefName))?.approvals?.requireSecondApprover === true
-    await sliceMergeGate(github, { issue: op.issue, slice: op.slice, pr: op.pr, head: op.sha, second, ci: false })
+    await sliceMergeGate(github, { issue: op.issue, slice: op.slice, pr: op.pr, head: op.sha, second: await secondApprover(), ci: false })
+    // Ready only once it passed: a refused merge leaves a draft a draft.
+    if (pr.isDraft) await github.markReady(op.pr)
     const started = await api([ ...MERGE_API, '-X', 'PUT', `repos/${repo}/pulls/${op.pr}/merge-async`, '--input', '-' ], { sha: op.sha, merge_method: 'merge', merge_action: 'direct_merge' })
+    const uuid = started?.details?.uuid
+    if (started?.status === 'pending' && !/^[\w-]+$/.test(uuid ?? '')) throw new Error(`GitHub started merging #${op.pr} but gave no request id to follow; once it's merged, run the command again to record it`)
     let status = started
     const until = now() + MERGE_WAIT
     while (status?.status === 'pending' && now() < until) {
       await sleep(3000)
-      status = await api([ ...MERGE_API, `repos/${repo}/pulls/${op.pr}/merge-async/${started.details?.uuid}` ])
+      // A failed read while GitHub merges isn't the merge failing: read again.
+      try {
+        status = await api([ ...MERGE_API, `repos/${repo}/pulls/${op.pr}/merge-async/${uuid}` ])
+      } catch (error) {
+        log(`Reading the merge of #${op.pr} failed; reading again: ${String(error.stderr || error.message).trim().split('\n').at(-1)}`)
+      }
     }
+    if (status?.status === 'enqueued' || status?.status === 'pending') throw new Error(`GitHub's merge of #${op.pr} is still ${status.status === 'enqueued' ? 'in a merge queue' : 'pending'}; once it's merged, run the command again to record it`)
     if (status?.status !== 'merged') throw new Error(`GitHub's merge of #${op.pr} ended ${status?.status ?? 'without a status'}: ${JSON.stringify(status?.details ?? {})}`)
     // Merged, and at the head that was approved.
     const after = await github.pr(op.pr)
@@ -89,16 +101,22 @@ export async function publishRun({ env, run = ghRunner({ env }), log = console.l
     return { merged: op.sha }
   }
 
-  // The target repo's own config file at a branch, without presets: only for
-  // approvals.requireSecondApprover. No file is the defaults.
-  async function configAt(branch) {
+  // approvals.requireSecondApprover, from the target repo's config on its default
+  // branch: not the issue branch, which any writer can push to. The App doesn't
+  // resolve presets, so a config that extends one and doesn't set it here counts as
+  // requiring a second approver. No config file refuses the merge.
+  async function secondApprover() {
+    const branch = (await run([ 'api', `repos/${repo}`, '--jq', '.default_branch' ])).trim()
+    let config
     try {
       const content = (await run([ 'api', `repos/${repo}/contents/${CONFIG_FILE}?ref=${encodeURIComponent(branch)}`, '--jq', '.content' ])).replace(/\s/g, '')
-      return JSON.parse(Buffer.from(content, 'base64').toString('utf8'))
+      config = JSON.parse(Buffer.from(content, 'base64').toString('utf8'))
     } catch (error) {
-      if (/HTTP 404|Not Found/.test(error.stderr ?? '')) return null
+      if (/HTTP 404|Not Found/.test(error.stderr ?? '')) throw new Error(`${repo} has no ${CONFIG_FILE} on ${branch}, so the App won't merge its slices`, { cause: error })
       throw error
     }
+    const set = config?.approvals?.requireSecondApprover
+    return typeof set === 'boolean' ? set : (config?.extends?.length ?? 0) > 0
   }
 
   const results = []

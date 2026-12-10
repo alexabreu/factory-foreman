@@ -506,6 +506,7 @@ export async function mergeChecks(ctx, github, n, s, { readOnly = false, approve
   const pr = await github.pr(slice.pr)
   if (pr.headRefName !== slice.branch || pr.baseRefName !== slice.base.branch) throw new Refusal(`#${slice.pr} is ${pr.headRefName} into ${pr.baseRefName}, but slice ${s} is ${slice.branch} into ${slice.base.branch}. Put its base back before merging.`)
   const sha = pr.headRefOid
+  if (pr.isCrossRepository) throw new Refusal(`#${slice.pr} comes from a fork, so it isn't slice ${s}'s PR.`)
   if (pr.state !== 'OPEN' && pr.state !== 'MERGED') throw new Refusal(`#${slice.pr} is ${pr.state.toLowerCase()}.`)
   if (!slice.iterations?.some((it) => it.head === sha)) throw new Refusal(`#${slice.pr}'s head ${short(sha)} isn't an iteration; ${pr.state === 'MERGED' ? `it was merged on GitHub outside the slice's checks. Record it by hand.` : `run factory-foreman slice iterate ${s} on it first.`}`)
   // The same gates whether it's merged here or was merged on GitHub already.
@@ -524,8 +525,7 @@ export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = n
     await updateChecklist(ctx, github, n)
     return { out: `#${slice.pr} was already merged at ${short(sha)}; recorded it.${restacked.length ? ` Slice ${restacked.join(', ')} now targets ${slice.base.branch}.` : ''}`, json: { slice: s, sha, restacked } }
   }
-  if (pr.isDraft) await github.markReady(slice.pr)
-  // The App merges it through the publish workflow, which checks the approval and CI
+  // The App merges it through the publish workflow, which checks the approval again
   // again and merges only this head (D68): never the developer's own login.
   await github.mergeSlice({ issue: n, slice: s, pr: slice.pr, sha })
   const merged = writeSlice(ctx.stateDir(), { ...slice, state: 'merged', merged: { sha, at: ctx.now().toISOString() } })
