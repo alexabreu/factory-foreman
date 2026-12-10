@@ -25,8 +25,9 @@ first and are frozen; the code then has to make them pass.
    `factory-foreman slice tests <n> --save` freezes them. Never edit them after,
    with one exception: if a frozen test turns out wrong before any build commit
    is pushed, amend the tests commit and ask the person to replace them: they
-   confirm `slice tests <n> --save --replace` (in Claude Code, run it as one plain
-   command and they tap Allow when asked; elsewhere they run it in a terminal). It goes
+   confirm `factory-foreman slice tests --replace <n> --save`, in that order (run
+   it as one plain command and they tap Allow, or Approve in Codex, when asked;
+   in a headless run they run it in a terminal). It goes
    through the same base check. Once the build is pushed they stay.
 3. Build the slice in its own files (the Design lists them) plus the repo's
    shared files. Commit.
@@ -45,7 +46,7 @@ first and are frozen; the code then has to make them pass.
    When it passes, it pushes, tags the iteration and posts it on the PR.
 6. Tell the person the iteration is up and ask whether to approve it. When they
    say so, run `factory-foreman approve slice <n>` as one plain command: Claude
-   Code asks them, showing the PR's head and CI, and their Allow approves it
+   Code or Codex asks them, showing the PR's head and CI, and their tap approves it
    under their login and merges it once CI is green. If CI isn't green yet, say
    so; when it is and they ask, run `factory-foreman slice merge <n>` the same
    way. Never post a factory-foreman record or a comment from a file with gh.
