@@ -39,6 +39,11 @@ the approval, and it's posted under your GitHub login. In Codex it's Codex's own
 "Ask for approval": a rule in your Codex settings makes Codex ask, and the plugin refuses in chats where Codex
 wouldn't ask you ("Approve for me", Full access).
 
+In Claude Code, an agent's `gh pr merge` is put to you too: the prompt shows the PR's title, branches and head,
+and your **Allow** merges it with your gh login, only at that head and only if GitHub would merge it without overrides.
+factory-foreman's own branches still merge their own way; reviews stay yours on GitHub, and Codex still refuses
+`gh` merges.
+
 ## Using it
 
 1. Install the [factory-foreman App](docs/github-app.md#installing-it-on-a-repo) on the repo. Publishing also needs

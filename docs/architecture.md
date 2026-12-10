@@ -196,7 +196,11 @@ sequenceDiagram
 ```
 
 The guard denies the other routes it can see: `gh pr review`, `gh pr merge`, API writes of reviews and merges,
-and hand-written records. It stops an honest agent's mistakes; an agent determined to get around it runs as the
+and hand-written records. One exception, in Claude Code only: `gh pr merge` in one fixed shape (repo, number,
+head commit and merge style, nothing else) is asked about instead (D75, `apm/guard/merge-ask.mjs`). The hook
+looks the pull request up and shows its title, branches and head; GitHub holds the merge to that head, but not
+to the base. It refuses PRs on factory-foreman's own branches and PRs GitHub wouldn't merge as they are. It
+stops an honest agent's mistakes; an agent determined to get around it runs as the
 person and could. Modes that don't ask a person (headless, `bypassPermissions`, `dontAsk`) refuse approvals.
 
 In Codex a hook can't ask, so a rule in the person's Codex settings (`codex/factory-foreman.rules`) makes Codex ask

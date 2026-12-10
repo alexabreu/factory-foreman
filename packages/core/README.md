@@ -106,8 +106,10 @@ APM deploys one hook file to Claude Code, Codex and VS Code / Copilot:
 
 - **Approve guard** (`PreToolUse` on shell commands): denies `factory-foreman
   approve`, `factory-foreman slice merge`, `gh pr review`, `gh pr merge` and
-  `gh api` writes of PR reviews or merges, however they are wrapped. It stops
-  honest mistakes; it isn't a sandbox.
+  `gh api` writes of PR reviews or merges, however they are wrapped. In a
+  Claude Code chat it asks the person instead: the factory-foreman commands
+  with what they would do, and a `gh` merge in its fixed shape with the pull
+  request it would merge. It stops honest mistakes; it isn't a sandbox.
 - **Capture** (`PreCompact`, `SessionEnd`, `Stop`): on a `factory-foreman/<n>`
   branch, hands the transcript to `note --extract` in the background. It reads only what is new, asks a small
   model (`capture.claude`, or `capture.codex` under Codex) for decisions,
@@ -152,11 +154,27 @@ exactly that command and what it would act on (including who approves and,
 for a merge, into which branch), good for ten minutes. The command uses it up,
 and refuses if any of that changed since the person was asked. A settings
 allow rule doesn't silence the prompt (tested with `claude -p`, which then
-refuses). Headless and SDK runs, and the `bypassPermissions` and `dontAsk`
-modes, which don't ask a person, refuse approvals outright. `auto` mode asks:
+refuses). Headless and SDK runs (an `sdk-…` entrypoint), and the
+`bypassPermissions` and `dontAsk` modes, which don't ask a person, refuse
+approvals outright. An app that answers Claude Code's prompts with its own code
+(a custom permission tool) answers these too, so don't give it this plugin. `auto` mode asks:
 Claude Code sends a hook's "ask" to the person, not to its classifier, and in a
 Claude project thread the prompt appears in that thread for the person to tap.
 Asking again replaces the earlier ticket for the same thing.
+
+Merging a pull request through `gh` is asked about too (D75), in one fixed
+shape, so what's shown is all that runs: `gh pr merge <n> -R <owner>/<repo>
+--match-head-commit <sha> --squash|--merge|--rebase`, optionally with
+`--delete-branch`. The hook looks the pull request up with gh from a fixed
+place and shows its title, branches (and fork) and head; after Allow that gh
+runs the merge, and GitHub refuses it if the head moved. The base isn't held: a
+PR retargeted after the prompt merges into its new base. Refused instead: a PR
+GitHub wouldn't merge as it is (missing checks or reviews, conflicts), a PR on
+a factory-foreman branch (slices merge through `approve slice`, the feature
+branch through the repo's review), other flags, `gh api` and GraphQL merges,
+reviews, settings in the hook's environment that point gh elsewhere (`GH_HOST`,
+proxies), and Codex. The merge runs with whatever login gh uses in the agent's
+shell; on a base with a merge queue, Allow queues it.
 
 A card tap relayed by another agent ("the person tapped Approve") doesn't
 approve anything: it reaches the agent as that agent's words, which nothing can
