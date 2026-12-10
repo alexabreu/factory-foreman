@@ -35,8 +35,9 @@ flowchart LR
 
 Approving a Shape or Design, merging a slice, or replacing a slice's frozen tests is always a person's step. In
 Claude Code, the agent runs the command and Claude Code asks you in its own permission prompt; your **Allow** is
-the approval, and it's posted under your GitHub login. In Codex, approvals run in your own terminal until Codex
-can ask the same way.
+the approval, and it's posted under your GitHub login. In Codex it's Codex's own **Approve**, in a chat set to
+"Ask for approval": a rule in your Codex settings makes Codex ask, and the plugin refuses in chats where Codex
+wouldn't ask you ("Approve for me", Full access).
 
 ## Using it
 
@@ -44,8 +45,10 @@ can ask the same way.
    write access to this repo ([why](docs/github-app.md#running-the-publisher)).
 2. Install the factory-foreman plugin in Claude Code (2.1.275 or later):
    `/plugin install factory-foreman --marketplace alexabreu/factory-foreman`. It brings the CLI, the
-   approve and capture hooks, the skill and the reviewer agents, and checks your setup when a session starts. A
-   double-click setup file that does this for Claude Code and Codex is on its way. Sign in to `gh`.
+   approve and capture hooks, the skill and the reviewer agents, and checks your setup when a session starts. In
+   Codex, install the same plugin from the same marketplace, trust its hooks, and copy
+   `packages/core/codex/factory-foreman.rules` into `~/.codex/rules/`. A double-click setup file that does all of
+   this for Claude Code and Codex is on its way. Sign in to `gh`.
 3. Add `factory-foreman.config.json` to the repo (see [packages/core/README.md](packages/core/README.md#slices) for
    the test and preview settings). To pin the skill and agents per repo, deploy them with
    [APM](https://github.com/microsoft/apm) from `packages/core/apm`; APM doesn't deploy the hooks, the plugin does.

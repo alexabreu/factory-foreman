@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,6 +28,35 @@ test('the plugin\'s hooks run its own guard, capture and setup check, by the plu
   assert.equal(hooks.PreToolUse[0].matcher, 'Bash')
   for (const i of [ 0, 1 ]) assert.match(command('PreToolUse', i), /^node "\$\{CLAUDE_PLUGIN_ROOT\}\/apm\/guard\/approve-guard\.mjs" --harness claude$/)
   for (const event of [ 'PreCompact', 'SessionEnd', 'Stop' ]) assert.match(command(event), /^node "\$\{CLAUDE_PLUGIN_ROOT\}\/apm\/guard\/capture-hook\.mjs"$/)
+})
+
+test('the Codex plugin: the same plugin folder, its own manifest and hooks, and the rule its setup installs', () => {
+  const plugin = json('.codex-plugin/plugin.json')
+  const claude = json('.claude-plugin/plugin.json')
+  assert.deepEqual([ plugin.name, plugin.version, plugin.skills ], [ claude.name, version, claude.skills ])
+  for (const path of [ plugin.skills, plugin.hooks ]) assert.ok(path.startsWith('./') && existsSync(new URL(path, root)), path)
+  const hooks = json(plugin.hooks).hooks
+  const command = (event, i = 0) => hooks[event][i].hooks[0].command
+  assert.match(command('SessionStart'), /^node "\$\{PLUGIN_ROOT\}\/apm\/guard\/doctor\.mjs"$/)
+  // The guard sees every shell command and file edit, and Codex's approval prompt for shell commands.
+  assert.deepEqual([ hooks.PreToolUse[0].matcher, hooks.PreToolUse[1].matcher, hooks.PermissionRequest[0].matcher ], [ 'Bash', 'apply_patch|Edit|Write', 'Bash' ])
+  for (const [ event, i ] of [ [ 'PreToolUse', 0 ], [ 'PreToolUse', 1 ], [ 'PermissionRequest', 0 ] ]) assert.match(command(event, i), /^node "\$\{PLUGIN_ROOT\}\/apm\/guard\/approve-guard\.mjs" --harness codex$/)
+  assert.match(command('Stop'), /^node "\$\{PLUGIN_ROOT\}\/apm\/guard\/capture-hook\.mjs"$/)
+  // The rule makes Codex ask about exactly the commands the hooks check, in each form they accept.
+  const rules = readFileSync(new URL('codex/factory-foreman.rules', root), 'utf8')
+  const patterns = [ ...rules.matchAll(/pattern = (\[.*\]),/g) ].map((m) => JSON.parse(m[1]).join(' '))
+  assert.deepEqual(patterns.sort(), [ 'approve', 'slice merge', 'slice tests --replace' ].flatMap((t) => [ 'factory-foreman', 'npx factory-foreman', 'pnpm exec factory-foreman' ].map((h) => `${h} ${t}`)).sort())
+  assert.ok([ ...rules.matchAll(/decision = "(\w+)"/g) ].every((m) => m[1] === 'prompt'))
+})
+
+// Where Codex is installed, Codex itself reads the rule (and checks each rule's match examples as it loads).
+test('Codex reads the rule: it asks about approvals, merges and test replacements, and nothing else', { skip: !spawnSync('codex', [ '--version' ]).stdout?.length && 'Codex isn\'t installed' }, () => {
+  const check = (...command) => JSON.parse(execFileSync('codex', [ 'execpolicy', 'check', '--rules', fileURLToPath(new URL('codex/factory-foreman.rules', root)), '--', ...command ], { encoding: 'utf8' })).decision ?? null
+  assert.equal(check('factory-foreman', 'approve', 'slice', '2', '--issue', '7'), 'prompt')
+  assert.equal(check('pnpm', 'exec', 'factory-foreman', 'slice', 'tests', '--replace', '2'), 'prompt')
+  assert.equal(check('npx', 'factory-foreman', 'slice', 'merge', '2'), 'prompt')
+  assert.equal(check('factory-foreman', 'slice', 'tests', '2', '--save'), null)
+  assert.equal(check('factory-foreman', 'show'), null)
 })
 
 test('the plugin\'s bin runs its own CLI', () => {

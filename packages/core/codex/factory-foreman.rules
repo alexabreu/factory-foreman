@@ -1,0 +1,68 @@
+# factory-foreman: Codex asks the person before an approval, a slice merge or a
+# test replacement. A plugin can't ship rules: copy this file into
+# ~/.codex/rules/ (factory-foreman's setup file will do it for you). Its hooks refuse these commands where Codex
+# wouldn't ask the person ("Approve for me", Full access), and the command
+# itself refuses unless Codex asked.
+
+prefix_rule(
+    pattern = ["factory-foreman", "approve"],
+    decision = "prompt",
+    justification = "factory-foreman: an approval is yours to confirm",
+    match = ["factory-foreman approve --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["npx", "factory-foreman", "approve"],
+    decision = "prompt",
+    justification = "factory-foreman: an approval is yours to confirm",
+    match = ["npx factory-foreman approve --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["pnpm", "exec", "factory-foreman", "approve"],
+    decision = "prompt",
+    justification = "factory-foreman: an approval is yours to confirm",
+    match = ["pnpm exec factory-foreman approve --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["factory-foreman", "slice", "merge"],
+    decision = "prompt",
+    justification = "factory-foreman: merging a slice is yours to confirm",
+    match = ["factory-foreman slice merge --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["npx", "factory-foreman", "slice", "merge"],
+    decision = "prompt",
+    justification = "factory-foreman: merging a slice is yours to confirm",
+    match = ["npx factory-foreman slice merge --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["pnpm", "exec", "factory-foreman", "slice", "merge"],
+    decision = "prompt",
+    justification = "factory-foreman: merging a slice is yours to confirm",
+    match = ["pnpm exec factory-foreman slice merge --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["factory-foreman", "slice", "tests", "--replace"],
+    decision = "prompt",
+    justification = "factory-foreman: replacing a slice's frozen tests is yours to confirm",
+    match = ["factory-foreman slice tests --replace --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["npx", "factory-foreman", "slice", "tests", "--replace"],
+    decision = "prompt",
+    justification = "factory-foreman: replacing a slice's frozen tests is yours to confirm",
+    match = ["npx factory-foreman slice tests --replace --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["pnpm", "exec", "factory-foreman", "slice", "tests", "--replace"],
+    decision = "prompt",
+    justification = "factory-foreman: replacing a slice's frozen tests is yours to confirm",
+    match = ["pnpm exec factory-foreman slice tests --replace --issue 7"],
+)

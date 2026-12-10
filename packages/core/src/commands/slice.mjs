@@ -536,7 +536,7 @@ export async function mergeChecks(ctx, github, n, s, { readOnly = false, approve
 
 // Merges a slice that passed mergeChecks (or records one merged on GitHub), then restacks.
 export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = null) {
-  const how = !via ? '' : ` (confirmed ${via === 'claude-code-ask' ? 'in the chat' : 'in a terminal'})`
+  const how = !via ? '' : ` (confirmed ${via === 'claude-code-ask' ? 'in the chat' : via === 'codex-ask' ? 'in the Codex chat' : 'in a terminal'})`
   if (pr.state === 'MERGED') {
     const merged = writeSlice(ctx.stateDir(), { ...slice, state: 'merged', merged: { sha, at: ctx.now().toISOString() } })
     await postSliceRecord(github, { issue: n, slice: merged, text: `**Slice ${s} merged** at ${short(sha)} into ${slice.base.branch} (merged on GitHub; checks confirmed)${how}.` })

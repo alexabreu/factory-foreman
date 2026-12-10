@@ -2,7 +2,7 @@
 // review or merge a pull request, however the command is dressed up.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -217,7 +217,7 @@ test('the guard stays small and dependency-free', () => {
   // No packages: only the guard's sibling, the tickets module it shares with the CLI, and Node's own modules.
   const imports = (file) => [ ...readFileSync(new URL(file, import.meta.url), 'utf8').matchAll(/^import .* from '([^']+)'/gm) ].map((m) => m[1])
   assert.deepEqual(imports('../apm/guard/approve-guard.mjs'), [ './approve-ask.mjs' ])
-  assert.ok(imports('../apm/guard/approve-ask.mjs').every((m) => m.startsWith('node:') || m === '../../src/approval/tickets.mjs'))
+  for (const f of [ 'approve-ask.mjs', 'codex-ask.mjs' ]) assert.ok(imports(`../apm/guard/${f}`).every((m) => m.startsWith('node:') || [ '../../src/approval/tickets.mjs', './approve-ask.mjs', './codex-ask.mjs' ].includes(m)), f)
   assert.ok(imports('../src/approval/tickets.mjs').every((m) => m.startsWith('node:')))
 })
 
@@ -250,7 +250,7 @@ test('the package stays free of any one product\'s names', () => {
 function standInPlugin() {
   const plugin = realpathSync(mkdtempSync(join(tmpdir(), 'ff-plugin-')))
   for (const dir of [ 'apm/guard', 'src/approval', 'bin' ]) mkdirSync(join(plugin, dir), { recursive: true })
-  for (const f of [ 'approve-guard.mjs', 'approve-ask.mjs' ]) copyFileSync(new URL(`../apm/guard/${f}`, import.meta.url), join(plugin, 'apm', 'guard', f))
+  for (const f of [ 'approve-guard.mjs', 'approve-ask.mjs', 'codex-ask.mjs' ]) copyFileSync(new URL(`../apm/guard/${f}`, import.meta.url), join(plugin, 'apm', 'guard', f))
   copyFileSync(new URL('../src/approval/tickets.mjs', import.meta.url), join(plugin, 'src', 'approval', 'tickets.mjs'))
   return plugin
 }
@@ -295,7 +295,7 @@ test('in a Claude Code chat, approve and slice merge ask the person instead of r
     assert.match(claude('factory-foreman approve design v2 <<< y').stderr, /one plain command/)
     assert.equal(JSON.parse(claude("factory-foreman approve design 'v2'").stdout).hookSpecificOutput.permissionDecision, 'ask')
     assert.equal(JSON.parse(claude('npx factory-foreman approve design v2').stdout).hookSpecificOutput.permissionDecision, 'ask')
-    assert.match(claude('factory-foreman approve design v2', { turn_id: 't', model: 'gpt' }, 'codex').stderr, /is for a person in their own terminal/)
+    assert.match(claude('factory-foreman approve design v2', { turn_id: 't', model: 'gpt' }, 'codex').stderr, /can't tell from this Codex chat who would approve/)
     assert.match(claude('factory-foreman approve design v2 --ask-ticket x').stderr, /approval tickets, its installed plugin and the person's own settings are not the agent's to touch/)
     assert.match(claude('FACTORY_FOREMAN_ASK=abc factory-foreman approve design v2').stderr, /approval tickets, its installed plugin and the person's own settings are not the agent's to touch/)
     // A command carrying a live ticket is asked about again, never let through on its own.
@@ -324,6 +324,64 @@ test('in a Claude Code chat, approve and slice merge ask the person instead of r
   } finally {
     if (saved.CLAUDE_PLUGIN_ROOT === undefined) delete process.env.CLAUDE_PLUGIN_ROOT; else process.env.CLAUDE_PLUGIN_ROOT = saved.CLAUDE_PLUGIN_ROOT
     if (saved.FACTORY_FOREMAN_ASKS_DIR === undefined) delete process.env.FACTORY_FOREMAN_ASKS_DIR; else process.env.FACTORY_FOREMAN_ASKS_DIR = saved.FACTORY_FOREMAN_ASKS_DIR
+  }
+})
+
+test('in a Codex chat set to Ask for approval, the hooks check the command and tie it to Codex asking the person; other settings refuse', async () => {
+  const plugin = standInPlugin()
+  const { decide } = await import(join(plugin, 'apm', 'guard', 'approve-guard.mjs'))
+  const bin = join(plugin, 'bin')
+  const asks = mkdtempSync(join(tmpdir(), 'ff-asks-'))
+  // A stand-in for the plugin's CLI: the describe run writes a ticket as the real one does.
+  writeFileSync(join(bin, 'factory-foreman'), `#!${process.execPath}
+const fs = require('fs'), path = require('path'), crypto = require('crypto')
+const a = process.argv.slice(2), i = a.indexOf('--ask-ticket')
+if (i < 0) { console.log('ran'); process.exit(0) }
+const nonce = crypto.randomBytes(16).toString('hex')
+fs.writeFileSync(path.join(process.env.FACTORY_FOREMAN_ASKS_DIR, nonce + '.json'), JSON.stringify({ argv: a.filter((_, j) => j !== i && j !== i + 1), toolUse: a[i + 1], harness: process.env.FACTORY_FOREMAN_ASK_HARNESS, session: process.env.FACTORY_FOREMAN_ASK_SESSION, expires: Date.now() + 600000 }))
+console.log(JSON.stringify({ summary: 's', nonce }))
+`, { mode: 0o755 })
+  // Each chat's own record: its latest turn_context says who answers Codex's approval prompts.
+  const chat = (name, ...contexts) => { const f = join(asks, `${name}.jsonl`); writeFileSync(f, contexts.map((payload) => JSON.stringify({ type: 'turn_context', payload })).join('\n') + '\n{"type":"event_msg","payload":{"type":"user_message"}}\n'); return f }
+  const user = chat('user', { approval_policy: 'on-request', approvals_reviewer: 'auto_review' }, { approval_policy: 'on-request', approvals_reviewer: 'user' })
+  const auto = chat('auto', { approval_policy: 'on-request', approvals_reviewer: 'user' }, { approval_policy: 'on-request', approvals_reviewer: 'auto_review' })
+  const full = chat('full', { approval_policy: 'never', approvals_reviewer: 'user' })
+  const saved = process.env.FACTORY_FOREMAN_ASKS_DIR
+  process.env.FACTORY_FOREMAN_ASKS_DIR = asks
+  try {
+    const codex = (command, extra = {}) => decide({ session_id: 'th-1', turn_id: 'tu-1', transcript_path: user, cwd: bin, hook_event_name: 'PreToolUse', model: 'gpt', permission_mode: 'default', tool_name: 'Bash', tool_use_id: 'exec-1', tool_input: { command }, ...extra }, { harness: 'codex' })
+    const request = (command, extra = {}) => codex(command, { hook_event_name: 'PermissionRequest', tool_use_id: undefined, ...extra })
+    const open = () => readdirSync(asks).filter((f) => /^[a-f0-9]{32}\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(asks, f), 'utf8')))
+    // Checked: a ticket for this tool call, and no decision, so Codex's own rule asks the person.
+    assert.equal(codex('factory-foreman approve design v2 --issue 1'), null)
+    assert.deepEqual(open().map(({ argv, toolUse, harness, session, asked }) => ({ argv, toolUse, harness, session, asked })), [ { argv: [ 'approve', 'design', 'v2', '--issue', '1' ], toolUse: 'exec-1', harness: 'codex', session: 'th-1', asked: undefined } ])
+    // Codex is about to ask the person: the ticket is marked asked, and the person decides.
+    assert.equal(request('factory-foreman approve design v2 --issue 1'), null)
+    assert.equal(open()[0].asked, true)
+    assert.equal(open()[0].turn, 'tu-1')
+    // Codex asking again about the same call (a retry outside its sandbox) is another real prompt.
+    assert.equal(request('factory-foreman approve design v2 --issue 1'), null)
+    // A prompt for a command the hook never checked, or in another chat, is denied.
+    const denied = (out) => JSON.parse(out.stdout).hookSpecificOutput
+    assert.equal(denied(request('factory-foreman approve design v2 --issue 2')).decision.behavior, 'deny')
+    assert.match(denied(request('factory-foreman approve design v3', { session_id: 'th-2' })).decision.message, /didn't check this command first/)
+    // "Approve for me" and Full access: Codex wouldn't ask the person, so both hooks refuse.
+    assert.match(codex('factory-foreman approve design v2', { transcript_path: auto }).stderr, /"Approve for me", so Codex's auto review would answer/)
+    assert.match(denied(request('factory-foreman approve design v2', { transcript_path: auto })).decision.message, /"Approve for me"/)
+    assert.match(codex('factory-foreman slice merge 1', { transcript_path: full }).stderr, /Full access/)
+    assert.match(codex('factory-foreman slice merge 1', { transcript_path: join(asks, 'missing.jsonl') }).stderr, /can't tell from this Codex chat/)
+    assert.match(codex('factory-foreman slice merge 1', { transcript_path: chat('old', { approval_policy: 'on-request' }) }).stderr, /can't tell from this Codex chat/)
+    // Only the forms the rule asks about, as one plain command.
+    assert.equal(codex('npx factory-foreman approve slice 1'), null)
+    assert.equal(codex('factory-foreman slice tests --replace 1'), null)
+    for (const cmd of [ 'cd x && factory-foreman approve design v2', 'factory-foreman slice tests 1 --replace', `${bin}/factory-foreman approve design v2`, 'node_modules/.bin/factory-foreman approve design v2', 'factory-foreman approve design "$V"' ]) assert.match(codex(cmd).stderr, /one plain command starting/, cmd)
+    // Everything else is the guard's as before.
+    assert.equal(codex('ls'), null)
+    assert.equal(codex('factory-foreman slice tests 1 --save'), null)
+    assert.match(codex('gh pr merge 5').stderr, /gh pr merge is for a person/)
+    assert.equal(request('npm test'), null)
+  } finally {
+    if (saved === undefined) delete process.env.FACTORY_FOREMAN_ASKS_DIR; else process.env.FACTORY_FOREMAN_ASKS_DIR = saved
   }
 })
 

@@ -1,5 +1,5 @@
 // How a person confirms an approval or a merge: at their own terminal (y/N),
-// or in a Claude Code chat through the harness's own permission prompt.
+// or in a Claude Code or Codex chat through the app's own approval prompt.
 //
 // The chat path: the approve guard (a PreToolUse hook) runs the command with
 // --ask-ticket <tool_use_id>. That run does every check, then writes a
@@ -8,6 +8,12 @@
 // prompt and rewrites the command to carry the ticket's nonce in
 // FACTORY_FOREMAN_ASK. If the person allows it, the command runs, uses the
 // ticket up, and checks that nothing changed since they were asked.
+//
+// In Codex a hook can't make Codex ask, so a rule in the person's own Codex
+// settings does (codex/factory-foreman.rules). The hook writes the ticket for
+// the tool call without changing the command; when Codex is about to ask the
+// person, its PermissionRequest hook marks the ticket asked. The command runs
+// with CODEX_TOOL_CALL_ID, and uses up that call's ticket only if it was asked.
 //
 // Threat model: this stops an agent approving or merging without the person
 // seeing a prompt (allow rules don't silence a hook's "ask", headless runs
@@ -22,10 +28,10 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync,
 import { join } from 'node:path'
 import { Refusal } from '../errors.mjs'
 import { agentShell, noPersonInLoop } from '../state/local.mjs'
-import { NONCE, asksDir, digest } from './tickets.mjs'
+import { NONCE, asksDir, digest, openTickets } from './tickets.mjs'
 
 const TTL = 10 * 60_000
-const TICKET = /^[a-f0-9]{32}\.json(\.used-[\w-]+)?$/
+const TICKET = /^[a-f0-9]{32}\.json(\.(used|asked)-[\w-]+)?$/
 // A headless or SDK run has no person to answer the prompt, whatever answers it.
 const NOBODY = 'This session has no person in it to ask, so it can\'t approve or merge; the person does it in their own chat or terminal.'
 
@@ -34,14 +40,14 @@ const NOBODY = 'This session has no person in it to ask, so it can\'t approve or
 // an agent could be typing, before anything is read.
 export function confirmPath(ctx, flags) {
   if (flags['ask-ticket'] !== undefined) return 'describe'
-  if (ctx.env.FACTORY_FOREMAN_ASK !== undefined) return 'chat'
+  if (ctx.env.FACTORY_FOREMAN_ASK !== undefined || ctx.env.CODEX_TOOL_CALL_ID !== undefined) return 'chat'
   return 'terminal'
 }
 
 export function requireTerminal(ctx, flags, what) {
   if (confirmPath(ctx, flags) !== 'terminal') return
   const blocked = agentShell({ env: ctx.env, isTTY: ctx.isTTY })
-  if (blocked) throw new Refusal(`${what} must be confirmed by a person: in their own terminal, or by tapping Allow where Claude Code asks them. Here ${blocked}.`)
+  if (blocked) throw new Refusal(`${what} must be confirmed by a person: in their own terminal, or by tapping Allow where Claude Code or Codex asks them. Here ${blocked}.`)
 }
 
 // The command's own words, without the hook's --ask-ticket.
@@ -66,14 +72,25 @@ function mint(ctx, { argv, bind, summary, flags }) {
     try { if (JSON.parse(readFileSync(join(dir, name), 'utf8')).bind === bind) rmSync(join(dir, name), { force: true }) } catch { /* not ours to read */ }
   }
   const nonce = randomBytes(16).toString('hex')
-  writeFileSync(join(dir, `${nonce}.json`), JSON.stringify({ argv: ownArgs(argv), bind, summary, toolUse, session: ctx.env.FACTORY_FOREMAN_ASK_SESSION || null, expires: now + TTL }), { flag: 'wx', mode: 0o600 })
+  const harness = ctx.env.FACTORY_FOREMAN_ASK_HARNESS === 'codex' ? 'codex' : 'claude'
+  writeFileSync(join(dir, `${nonce}.json`), JSON.stringify({ argv: ownArgs(argv), bind, summary, toolUse, harness, session: ctx.env.FACTORY_FOREMAN_ASK_SESSION || null, expires: now + TTL }), { flag: 'wx', mode: 0o600 })
   return { out: JSON.stringify({ summary, nonce }), json: { summary, nonce } }
+}
+
+const NOT_ASKED = 'Codex didn\'t ask you about this command, so it can\'t count as your approval. Either factory-foreman\'s rule isn\'t in your Codex settings (copy the plugin\'s codex/factory-foreman.rules into ~/.codex/rules/), or an earlier "for this session" answer let it through. Ask again.'
+// A Codex run's ticket: the one the hook wrote for this tool call.
+function codexTicket(env) {
+  const mine = openTickets(env).find((t) => t.harness === 'codex' && t.toolUse === env.CODEX_TOOL_CALL_ID)
+  // None: the hook didn't run (no plugin, or its hooks aren't trusted), or a newer identical ask replaced this one.
+  if (!mine) throw new Refusal('factory-foreman\'s Codex hook didn\'t check this command, so it can\'t count as your approval. The factory-foreman plugin needs to be installed in Codex with its hooks trusted; then ask again, one approval at a time.')
+  return mine.file.split('/').pop().slice(0, -5)
 }
 
 // Uses up the ticket this run carries and checks it fits; returns how the person confirmed.
 function redeem(ctx, { argv, bind }) {
   if (noPersonInLoop(ctx.env)) throw new Refusal(NOBODY)
-  const nonce = ctx.env.FACTORY_FOREMAN_ASK
+  const codex = ctx.env.FACTORY_FOREMAN_ASK === undefined
+  const nonce = codex ? codexTicket(ctx.env) : ctx.env.FACTORY_FOREMAN_ASK
   if (!NONCE.test(nonce)) throw new Refusal('This approval carries a malformed ticket.')
   const file = join(asksDir(ctx.env), `${nonce}.json`)
   const taken = `${file}.used-${process.pid}-${randomBytes(4).toString('hex')}`
@@ -84,8 +101,10 @@ function redeem(ctx, { argv, bind }) {
   if (!(ctx.now().getTime() < ticket.expires)) throw new Refusal('This approval\'s ticket expired. Ask again.')
   if (JSON.stringify(ticket.argv) !== JSON.stringify(ownArgs(argv))) throw new Refusal('This approval\'s ticket is for a different command. Ask again.')
   if (ticket.bind !== bind) throw new Refusal('What you were asked to approve changed before it ran. Read it again and ask again.')
+  if (codex && ticket.asked !== true) throw new Refusal(NOT_ASKED)
+  if (codex && ticket.session !== (ctx.env.CODEX_THREAD_ID ?? null)) throw new Refusal('This approval\'s ticket is from another Codex chat. Ask again.')
   // The chat session and the tool call the person allowed, as digests: `factory-foreman verify` matches them to the transcript.
-  return { via: 'claude-code-ask', session: ticket.session ? digest(ticket.session) : null, call: digest(ticket.toolUse) }
+  return { via: codex ? 'codex-ask' : 'claude-code-ask', session: ticket.session ? digest(ticket.session) : null, call: digest(ticket.toolUse) }
 }
 
 // The one place a person confirms. On the describe run it stops here with the

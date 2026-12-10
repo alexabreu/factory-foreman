@@ -2,7 +2,7 @@
 // they're kept, what a nonce looks like, and how a word is quoted for a shell.
 // Node's own modules only: the hook imports this from the plugin.
 import { createHash } from 'node:crypto'
-import { realpathSync } from 'node:fs'
+import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,3 +18,11 @@ export const digest = (s) => createHash('sha256').update(String(s)).digest('hex'
 // undefined before Node 22.18; then compare real paths, since node keeps the
 // path it was given (a symlinked plugin folder, say) but resolves the module's.
 export const ranDirectly = (meta) => meta.main ?? (() => { try { return realpathSync(process.argv[1]) === fileURLToPath(meta.url) } catch { return false } })()
+
+// The unused tickets in the folder, each with its file; unreadable ones are skipped.
+export function openTickets(env = process.env) {
+  const dir = asksDir(env)
+  let names
+  try { names = readdirSync(dir).filter((f) => f.endsWith('.json') && NONCE.test(f.slice(0, -5))) } catch { return [] }
+  return names.flatMap((name) => { try { return [ { file: join(dir, name), ...JSON.parse(readFileSync(join(dir, name), 'utf8')) } ] } catch { return [] } })
+}
