@@ -136,7 +136,8 @@ export async function main(argv, makeContext = context) {
     let result
     let failure = null
     try {
-      result = await run(ctx, { ...args, argv: rest })
+      // argv is the whole command, its name included: a chat approval's ticket keeps those words, and the hooks match them.
+      result = await run(ctx, { ...args, argv })
     } catch (error) {
       failure = error
     }

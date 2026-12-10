@@ -332,7 +332,7 @@ test('in a Codex chat set to Ask for approval, the hooks check the command and t
   const { decide } = await import(join(plugin, 'apm', 'guard', 'approve-guard.mjs'))
   const bin = join(plugin, 'bin')
   const asks = mkdtempSync(join(tmpdir(), 'ff-asks-'))
-  // A stand-in for the plugin's CLI: the describe run writes a ticket as the real one does.
+  // A stand-in for the plugin's CLI: the describe run writes a ticket as the real one does (slices.test.mjs checks the real one's words).
   writeFileSync(join(bin, 'factory-foreman'), `#!${process.execPath}
 const fs = require('fs'), path = require('path'), crypto = require('crypto')
 const a = process.argv.slice(2), i = a.indexOf('--ask-ticket')
@@ -372,8 +372,13 @@ console.log(JSON.stringify({ summary: 's', nonce }))
     assert.match(codex('factory-foreman slice merge 1', { transcript_path: join(asks, 'missing.jsonl') }).stderr, /can't tell from this Codex chat/)
     assert.match(codex('factory-foreman slice merge 1', { transcript_path: chat('old', { approval_policy: 'on-request' }) }).stderr, /can't tell from this Codex chat/)
     // Only the forms the rule asks about, as one plain command.
-    assert.equal(codex('npx factory-foreman approve slice 1'), null)
-    assert.equal(codex('factory-foreman slice tests --replace 1'), null)
+    // Each form, checked and then asked about, finds its own ticket.
+    for (const [ cmd, words ] of [ [ 'npx factory-foreman approve slice 1', [ 'approve', 'slice', '1' ] ], [ 'pnpm exec factory-foreman slice merge 2', [ 'slice', 'merge', '2' ] ], [ 'factory-foreman slice tests --replace 3', [ 'slice', 'tests', '--replace', '3' ] ] ]) {
+      assert.equal(codex(cmd, { tool_use_id: `exec-${words.at(-1)}0` }), null, cmd)
+      assert.equal(request(cmd), null, cmd)
+      assert.equal(open().find((t) => t.toolUse === `exec-${words.at(-1)}0`)?.asked, true, cmd)
+      assert.deepEqual(open().find((t) => t.toolUse === `exec-${words.at(-1)}0`).argv, words, cmd)
+    }
     for (const cmd of [ 'cd x && factory-foreman approve design v2', 'factory-foreman slice tests 1 --replace', `${bin}/factory-foreman approve design v2`, 'node_modules/.bin/factory-foreman approve design v2', 'factory-foreman approve design "$V"' ]) assert.match(codex(cmd).stderr, /one plain command starting/, cmd)
     // Everything else is the guard's as before.
     assert.equal(codex('ls'), null)
