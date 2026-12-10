@@ -37,13 +37,13 @@ const HELP = `factory-foreman ${version}
   review save <shape|design> --findings <file> [--draft <file>]
   checkpoint <shape|design> [--draft <file>]
   amend <shape|design> --reason "<why>" [--draft <file>]
-  approve <shape|design> v<N>          (a person, in their own terminal)
+  approve <shape|design> v<N>          (a person: Allow in Claude Code, Approve in Codex, or a terminal)
   approve slice <n>                    approve a slice's head when you can't on GitHub (a person)
   slice open <n>                       cut the slice's branch and draft PR from the approved Design
   slice tests <n> [--save]             brief the AC tests, then freeze them
   slice review <n> | review save <n> --findings <file>
   slice iterate [<n>]                  checks, AC gate, review, show scripts, then push and tag
-  slice merge <n>                      (a person, in their own terminal)
+  slice merge <n>                      (a person, the same way)
   slice list
   status
   verify <record.json> --transcript <session.jsonl>   match a chat approval record to its tool call
@@ -128,7 +128,7 @@ export async function main(argv, makeContext = context) {
   if (command === 'verify') {
     try { const r = verify(rest); return { code: 0, out: rest.includes('--json') ? JSON.stringify(r.json, null, 2) : r.out } } catch (error) { return { code: error instanceof Refusal ? 2 : 1, err: `${error instanceof Refusal ? 'Refused' : 'Error'}: ${error.message}` } }
   }
-  if (command === 'relay') return { code: 1, err: 'Relayed card approvals were removed (D67): in Claude Code the agent runs the command and you tap Allow; elsewhere, in a terminal. Nothing to turn on.' }
+  if (command === 'relay') return { code: 1, err: 'Relayed card approvals were removed (D67): the agent runs the command and you tap Allow in Claude Code, or Approve in Codex. Nothing to turn on.' }
   if (!run) return { code: 1, err: `Unknown command "${command}". Run factory-foreman --help.` }
   const args = parseArgs(rest, { booleans: [ 'json', 'blocking', 'reset', 'extract', 'headless', 'save', 'replace' ] })
   try {

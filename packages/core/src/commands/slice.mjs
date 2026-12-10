@@ -242,7 +242,7 @@ async function tests(ctx, { positionals, flags, argv = [] }) {
   // replacement goes through the same base check, and a person confirms it: an
   // agent could build locally and write tests to fit, so it's never its call.
   const replacing = slice.tests && flags.replace
-  if (slice.tests && !replacing) throw new Refusal(`Slice ${s}'s AC tests are already frozen (${short(slice.tests.commit)}). Before the build starts, slice tests ${s} --save --replace replaces them.`)
+  if (slice.tests && !replacing) throw new Refusal(`Slice ${s}'s AC tests are already frozen (${short(slice.tests.commit)}). Before the build starts, slice tests --replace ${s} --save replaces them.`)
   if (!slice.tests && flags.replace) throw new Refusal(`Slice ${s}'s AC tests aren't frozen yet: slice tests ${s} --save freezes them.`)
   if (replacing) {
     if (slice.iterations?.length) throw new Refusal(`Slice ${s} has ${slice.iterations.length} iteration(s), so its AC tests stay as frozen at ${short(slice.tests.commit)}.`)

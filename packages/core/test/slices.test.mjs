@@ -310,7 +310,7 @@ test('slice tests --replace: a person swaps frozen tests before the build is pus
   // A person at a terminal confirms; an agent's shell is refused.
   const person = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: true, prompt: async () => 'y' }))
   const replace = [ 'slice', 'tests', '1', '--save', '--replace' ]
-  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /already frozen .*--save --replace replaces them/)
+  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /already frozen .*tests --replace 1 --save replaces them/)
   assert.match((await person(...replace)).err, /still at the frozen tests/)
   put(ana, 'e2e/AC-1.ac.mjs', `${TEST_1}// fixed\n`)
   ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
