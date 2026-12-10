@@ -197,8 +197,16 @@ sequenceDiagram
 
 The guard denies the other routes it can see: `gh pr review`, `gh pr merge`, API writes of reviews and merges,
 and hand-written records. It stops an honest agent's mistakes; an agent determined to get around it runs as the
-person and could. Modes that don't ask a person (headless, `bypassPermissions`, `dontAsk`) refuse approvals. Codex
-hooks can't ask yet, so in Codex approvals run in the person's terminal.
+person and could. Modes that don't ask a person (headless, `bypassPermissions`, `dontAsk`) refuse approvals.
+
+In Codex a hook can't ask, so a rule in the person's Codex settings (`codex/factory-foreman.rules`) makes Codex ask
+before these commands, and the hooks tie the run to that ask (`apm/guard/codex-ask.mjs`). PreToolUse checks the
+command and the chat's approval settings, read from the chat's own record (its latest `turn_context`; the hook
+payload doesn't say), and writes the ticket for the tool call without changing the command. PermissionRequest, which
+fires only when Codex is about to ask the person, marks the newest ticket for the same words in the same chat as
+asked (its payload has no call id; of two identical calls at once, one Approve approves one at most). The command runs with the tool call's id
+(`CODEX_TOOL_CALL_ID`) and uses up its ticket only if it was asked, so a missing rule, "Approve for me" (Codex's
+automatic reviewer answers), Full access or an earlier "for this session" answer all refuse.
 
 **Decided, not built yet:** the App merges slices after the person's Allow (D68), instead of the
 CLI merging with the person's login and restacking the slices above itself (`commands/slice.mjs`).

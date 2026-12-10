@@ -10,15 +10,16 @@
 // The agent's text never reaches a shell here: the hook runs the CLI it finds
 // itself, with the command's arguments as plain words, before anyone is asked.
 //
-// Claude Code only: its hooks file runs the guard with --harness claude. Codex
-// runs a command whose hook says "ask" instead of asking, so anything else is
-// refused as before. So are modes where Claude Code wouldn't ask.
+// Claude Code's hooks file runs the guard with --harness claude, Codex's with
+// --harness codex (codex-ask.mjs: Codex has no "ask" for a hook). Anything else
+// is refused as before. So are modes where the app wouldn't ask the person.
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { NONCE, asksDir, quote, ranDirectly } from '../../src/approval/tickets.mjs'
+import { codexDecision } from './codex-ask.mjs'
 export { quote, ranDirectly }
 
 // Modes where Claude Code asks the person. In auto mode the hook's "ask" goes to the person,
@@ -35,7 +36,7 @@ function cliArgs(words) {
   const rest = at === -1 ? null : words.slice(at)
   return rest && !rest.some((w) => /[$`]|^--ask-ticket/.test(w)) ? rest : null
 }
-const plain = (command, lex) => {
+export const plain = (command, lex) => {
   // Outside quotes, nothing a shell would treat as a separator, group, redirect or substitution.
   if (/[;&|()<>#\n$`\\]/.test(command.replace(/'[^']*'|"[^"\\$`]*"/g, ''))) return null
   const nested = []
@@ -63,7 +64,7 @@ export function findCli() {
   try { accessSync(cli, constants.X_OK); return cli } catch { return null }
 }
 // Claude Code's environment, without what makes Node load other code.
-const cleanEnv = (extra) => Object.fromEntries([ ...Object.entries(process.env).filter(([ k ]) => !/^(NODE_OPTIONS|NODE_PATH|NODE_REPL_EXTERNAL_MODULE|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_.*)$/.test(k)), ...Object.entries(extra) ])
+export const cleanEnv = (extra) => Object.fromEntries([ ...Object.entries(process.env).filter(([ k ]) => !/^(NODE_OPTIONS|NODE_PATH|NODE_REPL_EXTERNAL_MODULE|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_.*)$/.test(k)), ...Object.entries(extra) ])
 
 // A command carrying a ticket (the hook's rewrite, if Claude Code checks it
 // again, or anyone repeating it) is asked about again, with the ticket's own
@@ -89,6 +90,7 @@ function chatAsk(payload, args) {
 
 // The chat's answer for a command, or null to leave it to the guard's own rules.
 export function chatDecision(payload, command, reason, { lex, harness }) {
+  if (harness === 'codex') return codexDecision(payload, command, reason, { lex })
   if (harness !== 'claude' || !claudePayload(payload)) return null
   const ticket = /^FACTORY_FOREMAN_ASK=([a-f0-9]{32}) (.*)$/s.exec(command ?? '')
   if (ticket && !/FACTORY_FOREMAN_ASK/.test(ticket[2]) && existsSync(join(asksDir(), `${ticket[1]}.json`))) {

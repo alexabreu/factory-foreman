@@ -86,8 +86,8 @@ const deny = (why, copilot, code = copilot ? 0 : 2) => ({ code, stderr: code ===
 export function decide(payload, { harness } = {}) {
   let command = payload?.tool_input?.command ?? payload?.toolInput?.command; const args = payload?.toolArgs
   if (command === undefined && args !== undefined) { try { command = (typeof args === 'string' ? JSON.parse(args) : args)?.command } catch { command = args } }
-  if (editedPaths(payload)) return touchesOwnSettings(payload) ? deny('The person\'s own factory-foreman settings aren\'t yours to write; ask them.', COPILOT(payload)) : null; const reason = verdict(command); const chat = chatDecision(payload, command, reason, { lex, harness }) // Claude Code asks the person
-  return chat ? (chat.ask ? { code: 0, stdout: JSON.stringify(chat.ask) } : deny(chat.refuse, false)) : reason ? deny(`${reason} Ask the person to run it.`, COPILOT(payload)) : null
+  if (editedPaths(payload)) return touchesOwnSettings(payload) ? deny('The person\'s own factory-foreman settings aren\'t yours to write; ask them.', COPILOT(payload)) : null; const reason = verdict(command); const chat = chatDecision(payload, command, reason, { lex, harness }) // the app asks the person
+  if (chat) return chat.pass ? null : chat.refuse ? deny(chat.refuse, false) : { code: 0, stdout: JSON.stringify(chat.ask ?? chat.respond) }; return reason ? deny(`${reason} Ask the person to run it.`, COPILOT(payload)) : null // pass: Codex's own rule asks
 }
 const UNREAD = 'The approve guard couldn\'t read this command, and it may approve or merge. Ask the person to run it.'
 export function run(input, opts) { try { return decide(JSON.parse(input || '{}'), opts) } catch { return /factory-foreman|cli\.m?js|\bgh\b/.test(input) ? deny(UNREAD, /"tool(Name|Args|Input)"/.test(input) && !/"tool_(name|input)"/.test(input), 2) : null } } // fails closed

@@ -617,6 +617,33 @@ test('chat approval: a change between the prompt and the run is refused, and tic
   await assert.rejects(confirm(ctx({ FACTORY_FOREMAN_ASK: 'nope' }), { flags: {}, argv: [], bind: 'a' }), /malformed/)
 })
 
+test('chat approval in Codex: the run uses its own tool call\'s ticket, and only if Codex asked the person', async () => {
+  const asks = mkdtempSync(join(tmpdir(), 'ff-asks-'))
+  const { confirm } = await import('../src/approval/ask.mjs')
+  const now = Date.parse('2026-12-10T12:00:00Z')
+  const ctx = (env) => ({ env: { FACTORY_FOREMAN_ASKS_DIR: asks, CODEX_THREAD_ID: 'th-1', ...env }, now: () => new Date(now) })
+  const argv = [ 'approve', 'design', 'v1' ]
+  const run = (call, env = {}) => confirm(ctx({ CODEX_TOOL_CALL_ID: call, ...env }), { flags: {}, argv, bind: 'a' })
+  // The Codex hook's describe run, then (when Codex is about to ask the person) its PermissionRequest mark.
+  const mint = async (call) => JSON.parse((await confirm(ctx({ FACTORY_FOREMAN_ASK_HARNESS: 'codex', FACTORY_FOREMAN_ASK_SESSION: 'th-1' }), { flags: { 'ask-ticket': call }, argv: [ ...argv, '--ask-ticket', call ], bind: 'a', summary: 's' })).describe.out).nonce
+  const asked = (nonce) => { const f = join(asks, `${nonce}.json`); writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), asked: true })) }
+  // A call the hook never checked: no plugin, or the hook wasn't trusted.
+  await assert.rejects(run('exec-9'), /Codex hook didn't check this command/)
+  // Checked, but Codex never asked (its rule isn't set up): refused, and the ticket is used up.
+  await mint('exec-1')
+  await assert.rejects(run('exec-1'), /Codex didn't ask you about this command/)
+  await assert.rejects(run('exec-1'), /Codex hook didn't check this command/)
+  // Asked, but in another chat; or a Claude Code ticket for the same id.
+  asked(await mint('exec-2'))
+  await assert.rejects(run('exec-2', { CODEX_THREAD_ID: 'th-2' }), /another Codex chat/)
+  await confirm(ctx({ FACTORY_FOREMAN_ASK_SESSION: 'th-1' }), { flags: { 'ask-ticket': 'exec-3' }, argv: [ ...argv, '--ask-ticket', 'exec-3' ], bind: 'a', summary: 's' })
+  await assert.rejects(run('exec-3'), /Codex hook didn't check this command/)
+  // Asked in this chat: approved once, recorded as Codex's ask.
+  asked(await mint('exec-4'))
+  assert.deepEqual(await run('exec-4'), { via: 'codex-ask', session: digest('th-1'), call: digest('exec-4') })
+  await assert.rejects(run('exec-4'), /Codex hook didn't check this command/)
+})
+
 test('status shows slices from their PR records: a local edit changes nothing, a newer approved Design makes a slice stale', async () => {
   const f = await feature()
   const { ana, ben } = f

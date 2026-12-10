@@ -169,9 +169,23 @@ agent runs as the person, with their GitHub login, and could approve through a
 route the hook doesn't see (a script, curl with their token). Isolating the
 agent's identity would close that; it isn't done.
 
-Codex can't do this yet: its hooks can't ask (an "ask" lets the command run),
-and its prompt rules can be answered by an automated reviewer or a remembered
-"approve for session". In Codex, approving stays in the person's own terminal.
+In Codex, a hook can't ask (its PreToolUse has no "ask"), so a prompt rule in
+the person's Codex settings does: `codex/factory-foreman.rules`, copied into
+`~/.codex/rules/` (a plugin can't ship rules; the setup file will copy it). The hooks check two
+things Codex's rule can't. Before the command runs, that the chat is set to
+"Ask for approval": in "Approve for me" Codex's automatic reviewer answers the
+prompt, and Full access never asks. That setting is in the chat's own record
+(`approvals_reviewer` in its latest `turn_context`), not in the hook payload.
+And that Codex did ask: its PermissionRequest hook, which fires only when Codex
+is about to ask the person, marks the ticket (the newest for the same words in
+the same chat; the payload has no call id), and the command, which runs with
+`CODEX_TOOL_CALL_ID`, uses up its own call's ticket only if it was marked. Of
+two identical calls at once, one Approve approves one at most (and a "for this
+session" answer to one lets the other through, for those same words). So a missing rule, or an earlier "for this session" answer that lets it
+through unasked, refuses instead of approving. The record says
+`via: codex-ask`; `factory-foreman verify` reads Claude Code transcripts only.
+Another PermissionRequest hook of the person's own that allows shell prompts
+would skip Codex's prompt; that's their setup to keep.
 
 ## Wireframes
 
