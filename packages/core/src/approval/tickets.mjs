@@ -1,5 +1,6 @@
-// What the approve hook and the CLI share about chat-approval tickets: where
-// they're kept, what a nonce looks like, and how a word is quoted for a shell.
+// What the approve hook and the CLI share about chat approvals: where tickets
+// are kept, what a nonce looks like, how a word is quoted for a shell, whether a
+// person is there to ask, and the environment for what runs outside the sandbox.
 // Node's own modules only: the hook imports this from the plugin.
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, realpathSync } from 'node:fs'
@@ -26,3 +27,19 @@ export function openTickets(env = process.env) {
   try { names = readdirSync(dir).filter((f) => f.endsWith('.json') && NONCE.test(f.slice(0, -5))) } catch { return [] }
   return names.flatMap((name) => { try { return [ { file: join(dir, name), ...JSON.parse(readFileSync(join(dir, name), 'utf8')) } ] } catch { return [] } })
 }
+
+// A session with no person in it: a headless Claude agent (claude -p and the
+// SDK set an "sdk-…" entrypoint), CI, or a run an orchestrator marks with
+// FACTORY_FOREMAN_NO_PERSON=1 (codex exec sets nothing that interactive Codex
+// doesn't). FACTORY_FOREMAN_PERSON=1 says a person is there after all (a
+// person running a CI-like shell), except under a headless Claude agent, which
+// could set it itself. Notes there are left for a person to confirm.
+export function noPersonInLoop(env = process.env) {
+  const headless = /^sdk/.test(env.CLAUDE_CODE_ENTRYPOINT ?? '')
+  if (headless) return true
+  if (env.FACTORY_FOREMAN_PERSON === '1') return false
+  return env.FACTORY_FOREMAN_NO_PERSON === '1' || /^(1|true)$/i.test(env.CI ?? '')
+}
+
+// An environment without what makes a program load other code: for what the guard runs outside the agent's sandbox.
+export const withoutLoaders = (env) => Object.fromEntries(Object.entries(env).filter(([ k ]) => !/^(NODE_OPTIONS|NODE_PATH|NODE_REPL_EXTERNAL_MODULE|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_.*)$/.test(k)))

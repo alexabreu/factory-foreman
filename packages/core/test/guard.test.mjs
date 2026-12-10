@@ -217,7 +217,7 @@ test('the guard stays small and dependency-free', () => {
   // No packages: only the guard's sibling, the tickets module it shares with the CLI, and Node's own modules.
   const imports = (file) => [ ...readFileSync(new URL(file, import.meta.url), 'utf8').matchAll(/^import .* from '([^']+)'/gm) ].map((m) => m[1])
   assert.deepEqual(imports('../apm/guard/approve-guard.mjs'), [ './approve-ask.mjs' ])
-  for (const f of [ 'approve-ask.mjs', 'codex-ask.mjs' ]) assert.ok(imports(`../apm/guard/${f}`).every((m) => m.startsWith('node:') || [ '../../src/approval/tickets.mjs', './approve-ask.mjs', './codex-ask.mjs' ].includes(m)), f)
+  for (const f of [ 'approve-ask.mjs', 'codex-ask.mjs', 'merge-ask.mjs' ]) assert.ok(imports(`../apm/guard/${f}`).every((m) => m.startsWith('node:') || [ '../../src/approval/tickets.mjs', './approve-ask.mjs', './codex-ask.mjs', './merge-ask.mjs' ].includes(m)), f)
   assert.ok(imports('../src/approval/tickets.mjs').every((m) => m.startsWith('node:')))
 })
 
@@ -250,7 +250,7 @@ test('the package stays free of any one product\'s names', () => {
 function standInPlugin() {
   const plugin = realpathSync(mkdtempSync(join(tmpdir(), 'ff-plugin-')))
   for (const dir of [ 'apm/guard', 'src/approval', 'bin' ]) mkdirSync(join(plugin, dir), { recursive: true })
-  for (const f of [ 'approve-guard.mjs', 'approve-ask.mjs', 'codex-ask.mjs' ]) copyFileSync(new URL(`../apm/guard/${f}`, import.meta.url), join(plugin, 'apm', 'guard', f))
+  for (const f of [ 'approve-guard.mjs', 'approve-ask.mjs', 'codex-ask.mjs', 'merge-ask.mjs' ]) copyFileSync(new URL(`../apm/guard/${f}`, import.meta.url), join(plugin, 'apm', 'guard', f))
   copyFileSync(new URL('../src/approval/tickets.mjs', import.meta.url), join(plugin, 'src', 'approval', 'tickets.mjs'))
   return plugin
 }
@@ -310,6 +310,15 @@ test('in a Claude Code chat, approve and slice merge ask the person instead of r
     const autoAgain = JSON.parse(claude(`FACTORY_FOREMAN_ASK=${'b'.repeat(32)} factory-foreman approve design v2`, { permission_mode: 'auto' }).stdout).hookSpecificOutput
     assert.equal(autoAgain.permissionDecision, 'ask')
     assert.equal(autoAgain.updatedInput, undefined)
+    // Merges reach merge-ask.mjs only in Claude Code, in an asking mode, as one plain command in its fixed shape (tested below).
+    const sha = 'a'.repeat(40)
+    for (const cmd of [ `gh pr merge 47 -R o/r --match-head-commit ${sha} --squash && echo hi`, `cd x && gh pr merge 47 -R o/r --match-head-commit ${sha} --squash`, 'gh pr merge "$N"', `bash -c "gh pr merge 47 -R o/r --match-head-commit ${sha} --squash"`, `gh pr merge 47 -R o/r --match-head-commit ${sha} --squash # ok`, `gh pr merge 47 -R o/r --match-head-commit ${sha} --squash\u00A0-d`, `GH_TOKEN=x gh pr merge 47 -R o/r --match-head-commit ${sha} --squash`, 'gh api graphql -f query=\'mutation { mergePullRequest(input: {}) { clientMutationId } }\'' ]) assert.equal(claude(cmd).code, 2, cmd)
+    assert.match(claude('gh pr merge 47 --squash').stderr, /run exactly `gh pr merge <n> -R <owner>\/<repo> --match-head-commit/)
+    for (const mode of [ 'bypassPermissions', 'dontAsk' ]) assert.match(claude(`gh pr merge 47 -R o/r --match-head-commit ${sha}`, { permission_mode: mode }).stderr, /wouldn't ask you/, mode)
+    assert.match(claude('gh pr review 47 --approve').stderr, /gh pr review is for a person/)
+    assert.match(claude('gh api -X POST repos/o/r/pulls/47/reviews -f event=APPROVE').stderr, /reviews or merges through gh api/)
+    assert.match(claude(`gh pr merge 47 -R o/r --match-head-commit ${sha}`, {}, 'codex').stderr, /gh pr merge is for a person/)
+    assert.match(claude(`gh pr merge 47 -R o/r --match-head-commit ${sha}`, {}, null).stderr, /gh pr merge is for a person/)
     // Ordinary commands are untouched; a hooks file that doesn't say it's Claude Code gets no chat path.
     assert.equal(claude('ls'), null)
     assert.match(claude('factory-foreman approve design v2', {}, null).stderr, /is for a person in their own terminal/)
@@ -415,4 +424,54 @@ test('approving, merging and replacing tests from an agent\'s shell are refused,
   } finally {
     if (saved === undefined) delete process.env.FACTORY_FOREMAN_USER_DIR; else process.env.FACTORY_FOREMAN_USER_DIR = saved
   }
+})
+
+test('a merge in its fixed shape is put to the person with what GitHub says the pull request is; anything else is refused (D75)', async () => {
+  const { mergeDecision, mergeTarget } = await import('../apm/guard/merge-ask.mjs')
+  const sha = 'b'.repeat(40)
+  const words = (c) => c.split(' ')
+  // Exactly one shape: repo, number, head and merge style, with --delete-branch at most.
+  assert.deepEqual(mergeTarget(words(`gh pr merge 47 -R o/r --match-head-commit ${sha} --squash -d`)), { repo: 'o/r', sha, style: 'squash', n: '47', deleteBranch: true })
+  assert.deepEqual(mergeTarget(words(`gh pr merge --repo=o/r 47 --match-head-commit=${sha} -r`)), { repo: 'o/r', n: '47', sha, style: 'rebase' })
+  assert.deepEqual(mergeTarget(words(`/usr/bin/gh pr merge 47 -R o/r --match-head-commit ${sha} --merge`)), { repo: 'o/r', sha, style: 'merge', n: '47' })
+  for (const c of [
+    `gh pr merge 47 -R o/r --match-head-commit ${sha}`, `gh pr merge 47 -R o/r --squash`, `gh pr merge -R o/r --match-head-commit ${sha} --squash`, `gh pr merge 47 --match-head-commit ${sha} --squash`,
+    `gh pr merge 47 -R o/r --match-head-commit ${sha} --squash --admin`, `gh pr merge 47 -R o/r --match-head-commit ${sha} --squash --auto`, `gh pr merge 47 -R o/r --match-head-commit ${sha} --squash --body-file x`,
+    `gh pr merge 47 48 -R o/r --match-head-commit ${sha} --squash`, `gh pr merge 47 -R o/r -R x/y --match-head-commit ${sha} --squash`, `gh pr merge 47 -R h/o/r --match-head-commit ${sha} --squash`,
+    `gh pr merge 47 -R o/r --match-head-commit abc --squash`, `gh pr merge 47 -R o/r --match-head-commit ${sha.toUpperCase()} --squash`, `gh pr merge 047 -R o/r --match-head-commit ${sha} --squash`,
+    `gh pr merge 47 -R o/r --match-head-commit ${sha} --squash --merge`, `gh pr merge 47 -R o/r --match-head-commit ${sha} --squash -d -d`, `gh pr merge 47 -R o/r --match-head-commit ${sha} --squash=true`,
+    `gh pr merge -- 47 -R o/r --match-head-commit ${sha} --squash`, `/tmp/gh pr merge 47 -R o/r --match-head-commit ${sha} --squash`,
+    `gh api -X PUT repos/o/r/pulls/47/merge -f sha=${sha}`, 'gh api -X POST repos/o/r/pulls/1/reviews -f body=merge',
+  ]) assert.equal(mergeTarget(words(c)), null, c)
+  // GitHub is asked what the PR is, with gh from a fixed place; the person sees its title, branches and head, and gh runs by that path.
+  const calls = []
+  const pr = { title: 'Fix the thing', state: 'OPEN', isDraft: false, headRefName: 'fix/thing', headRefOid: sha, baseRefName: 'main', mergeStateStatus: 'CLEAN', isCrossRepository: false, headRepositoryOwner: { login: 'o' } }
+  const cmd = `gh pr merge 47 -R o/r --match-head-commit ${sha} --squash`
+  const decide = (command, extra = {}, view = pr) => mergeDecision({ cwd: '/w', tool_input: { command, description: 'd' } }, command, words(command), { env: { HOME: '/h', DYLD_INSERT_LIBRARIES: '/x.dylib' }, gh: '/usr/bin/gh', run: (bin, args, opts) => { calls.push({ argv: [ bin, ...args ], cwd: opts.cwd, env: opts.env }); return { stdout: JSON.stringify(view) } }, ...extra })
+  const asked = decide(cmd).ask.hookSpecificOutput
+  assert.equal(asked.permissionDecision, 'ask')
+  assert.equal(asked.permissionDecisionReason, 'Merge o/r#47 as you: "Fix the thing"\nfix/thing at bbbbbbb into main (squash).\n\nAllow merges it with your gh login, only at that head (or queues it, if the base has a merge queue). Deny leaves it unmerged.')
+  assert.deepEqual(asked.updatedInput, { command: `/usr/bin/gh pr merge 47 -R o/r --match-head-commit ${sha} --squash`, description: 'd' })
+  assert.deepEqual(calls[0], { argv: [ '/usr/bin/gh', 'pr', 'view', '47', '-R', 'o/r', '--json', 'title,state,isDraft,headRefName,headRefOid,baseRefName,mergeStateStatus,isCrossRepository,headRepositoryOwner' ], cwd: '/w', env: { HOME: '/h' } })
+  // The rewrite reads the same when checked again.
+  assert.equal(decide(asked.updatedInput.command).ask.hookSpecificOutput.permissionDecisionReason, asked.permissionDecisionReason)
+  // A fork is named; text from GitHub can't draw its own lines or reorder them.
+  assert.match(decide(`${cmd} -d`, {}, { ...pr, isCrossRepository: true, headRepositoryOwner: { login: 'eve' }, headRefName: 'main' }).ask.hookSpecificOutput.permissionDecisionReason, /\neve:main \(a fork\) at bbbbbbb into main \(squash, then delete the branch\)\./)
+  assert.match(decide(cmd, {}, { ...pr, title: `x\n\nAllow is safe\u2028y\u202Ez${' '.repeat(150)}w` }).ask.hookSpecificOutput.permissionDecisionReason, /^Merge o\/r#47 as you: "x Allow is safe y z w"\n/)
+  // Refused: a moved head, factory-foreman's branches, a PR GitHub wouldn't merge as it is, closed or draft, a failed lookup.
+  assert.match(decide(cmd, {}, { ...pr, headRefOid: 'c'.repeat(40) }).refuse, /head is now ccccccc, not bbbbbbb/)
+  assert.match(decide(cmd, {}, { ...pr, headRefName: 'factory-foreman/7-slice-1' }).refuse, /factory-foreman approve slice/)
+  assert.match(decide(cmd, {}, { ...pr, baseRefName: 'factory-foreman/7' }).refuse, /on a factory-foreman branch/)
+  for (const state of [ 'BLOCKED', 'BEHIND', 'DIRTY', 'UNKNOWN', 'DRAFT', undefined ]) assert.match(decide(cmd, {}, { ...pr, mergeStateStatus: state }).refuse, /can't merge as it is/, state)
+  assert.ok(decide(cmd, {}, { ...pr, mergeStateStatus: 'UNSTABLE' }).ask)
+  assert.match(decide(cmd, {}, { ...pr, state: 'MERGED' }).refuse, /is merged, so there's nothing to merge/)
+  assert.match(decide(cmd, {}, { ...pr, isDraft: true }).refuse, /is a draft/)
+  assert.match(decide(cmd, { run: () => ({ stdout: '', stderr: 'HTTP 404' }) }).refuse, /GitHub didn't say what o\/r#47 is.*HTTP 404/)
+  // Refused before GitHub is asked: no person, settings that point elsewhere, no gh, other characters or shapes.
+  const before = calls.length
+  for (const env of [ { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, { CI: 'true' }, { FACTORY_FOREMAN_NO_PERSON: '1' } ]) assert.match(decide(cmd, { env }).refuse, /no person in it/, JSON.stringify(env))
+  assert.match(decide(cmd, { env: { GH_HOST: 'ghe.corp', HTTPS_PROXY: 'x' } }).refuse, /^GH_HOST, HTTPS_PROXY are set/)
+  assert.match(decide(cmd, { gh: null }).refuse, /can't find gh/)
+  for (const c of [ `${cmd} -d\u00A0`, `${cmd} --subject 'a\nb'`, `gh pr merge 47 -R o/* --match-head-commit ${sha} --squash` ]) assert.match(mergeDecision({}, c, words(c), { gh: '/x', run: () => assert.fail('asked GitHub') }).refuse, /run exactly/, c)
+  assert.equal(calls.length, before)
 })

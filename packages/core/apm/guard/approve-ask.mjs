@@ -1,6 +1,7 @@
 // Approving from a Claude Code chat: instead of refusing `factory-foreman
 // approve …` or `slice merge …` in the agent's shell, the guard has Claude
-// Code ask the person, in the chat, with what the command would do.
+// Code ask the person, in the chat, with what the command would do. A merge
+// through gh is asked about too, in one fixed shape (merge-ask.mjs, D75).
 //
 // The CLI does the real work (src/approval/ask.mjs there): run with
 // --ask-ticket, it checks everything, writes a one-shot ticket for exactly
@@ -18,8 +19,9 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync } from 'n
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { NONCE, asksDir, quote, ranDirectly } from '../../src/approval/tickets.mjs'
+import { NONCE, asksDir, quote, ranDirectly, withoutLoaders } from '../../src/approval/tickets.mjs'
 import { codexDecision } from './codex-ask.mjs'
+import { mergeDecision } from './merge-ask.mjs'
 export { quote, ranDirectly }
 
 // Modes where Claude Code asks the person. In auto mode the hook's "ask" goes to the person,
@@ -36,13 +38,17 @@ function cliArgs(words) {
   const rest = at === -1 ? null : words.slice(at)
   return rest && !rest.some((w) => /[$`]|^--ask-ticket/.test(w)) ? rest : null
 }
-export const plain = (command, lex) => {
-  // Outside quotes, nothing a shell would treat as a separator, group, redirect or substitution.
+// The words of one plain command, else null: outside quotes, nothing a shell would treat as a separator, group,
+// redirect or substitution, so what the person is asked about is all that runs.
+const single = (command, lex) => {
   if (/[;&|()<>#\n$`\\]/.test(command.replace(/'[^']*'|"[^"\\$`]*"/g, ''))) return null
   const nested = []
   const cmds = lex(command, nested)
-  return cmds.length === 1 && !nested.length ? cliArgs(cmds[0]) : null
+  return cmds.length === 1 && !nested.length && !cmds[0].some((w) => /[$`]/.test(w)) ? cmds[0] : null
 }
+export const plain = (command, lex) => { const words = single(command, lex); return words ? cliArgs(words) : null }
+// Which refusals are merges or reviews: merge-ask.mjs takes only a merge, in one fixed shape.
+const MERGE_REASON = /^(gh pr merge is for a person|Writing pull request reviews or merges through gh api)/
 const PLAIN = 'To be asked about it in the chat, run it as one plain command: `factory-foreman approve …` (or slice merge, or slice tests --replace), with nothing before it and no chains, pipes, redirects, variables or comments.'
 const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so approvals, merges and test replacements are refused here. Switch to default mode, or run it in your own terminal.`
 
@@ -64,7 +70,7 @@ export function findCli() {
   try { accessSync(cli, constants.X_OK); return cli } catch { return null }
 }
 // Claude Code's environment, without what makes Node load other code.
-export const cleanEnv = (extra) => Object.fromEntries([ ...Object.entries(process.env).filter(([ k ]) => !/^(NODE_OPTIONS|NODE_PATH|NODE_REPL_EXTERNAL_MODULE|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_.*)$/.test(k)), ...Object.entries(extra) ])
+export const cleanEnv = (extra) => ({ ...withoutLoaders(process.env), ...extra })
 
 // A command carrying a ticket (the hook's rewrite, if Claude Code checks it
 // again, or anyone repeating it) is asked about again, with the ticket's own
@@ -96,6 +102,10 @@ export function chatDecision(payload, command, reason, { lex, harness }) {
   if (ticket && !/FACTORY_FOREMAN_ASK/.test(ticket[2]) && existsSync(join(asksDir(), `${ticket[1]}.json`))) {
     if (!ASKS.includes(payload.permission_mode)) return { refuse: modeRefusal(payload.permission_mode) }
     return plain(ticket[2], lex) ? { ask: askAgain(payload, ticket[1]) } : { refuse: PLAIN }
+  }
+  if (MERGE_REASON.test(reason ?? '') && /\bmerge\b/.test(command)) {
+    if (!ASKS.includes(payload.permission_mode)) return { refuse: modeRefusal(payload.permission_mode) }
+    return mergeDecision(payload, command, single(command, lex))
   }
   if (!/^factory-foreman (approve|slice merge|slice tests --replace) is for a person/.test(reason ?? '')) return null
   if (!ASKS.includes(payload.permission_mode)) return { refuse: modeRefusal(payload.permission_mode) }
