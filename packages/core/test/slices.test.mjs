@@ -11,6 +11,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { digest } from '../src/approval/tickets.mjs'
 import { main } from '../src/cli.mjs'
+import { lex } from '../apm/guard/approve-guard.mjs'
+import { plain } from '../apm/guard/approve-ask.mjs'
 import { PUBLISHER } from '../src/github/publish.mjs'
 import { DEFAULTS } from '../src/config/load.mjs'
 import { acGate, asserts, classify, parseJUnit } from '../src/slices/gate.mjs'
@@ -574,6 +576,8 @@ test('chat approval: the hook\'s describe run writes a one-shot ticket; the allo
   const { summary, nonce } = JSON.parse(described.out)
   assert.match(summary, /Slice 1 of #7: #\d+ at [0-9a-f]{7}, iteration 1, CI green .*merges it into factory-foreman\/7/)
   assert.match(nonce, /^[a-f0-9]{32}$/)
+  // The ticket keeps the words the hooks read from the command, so a Codex PermissionRequest can find it.
+  assert.deepEqual(JSON.parse(readFileSync(join(asks, `${nonce}.json`), 'utf8')).argv, plain('factory-foreman approve slice 1', lex))
   assert.equal(pr1.comments.filter((c) => c.login === 'ana').length, 0)
   // A headless run has nobody to ask.
   assert.match((await inChat({ ...agentEnv, CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }).run('approve', 'slice', '1', '--ask-ticket', 'toolu_9')).err, /no person in it to ask/)
@@ -620,8 +624,9 @@ test('chat approval: a change between the prompt and the run is refused, and tic
 test('chat approval in Codex: the run uses its own tool call\'s ticket, and only if Codex asked the person', async () => {
   const asks = mkdtempSync(join(tmpdir(), 'ff-asks-'))
   const { confirm } = await import('../src/approval/ask.mjs')
-  const now = Date.parse('2026-12-10T12:00:00Z')
+  const now = Date.now() // the hook checks expiry against the real clock
   const ctx = (env) => ({ env: { FACTORY_FOREMAN_ASKS_DIR: asks, CODEX_THREAD_ID: 'th-1', ...env }, now: () => new Date(now) })
+  // What a command gets from the CLI: the whole command, as for `factory-foreman approve design v1`.
   const argv = [ 'approve', 'design', 'v1' ]
   const run = (call, env = {}) => confirm(ctx({ CODEX_TOOL_CALL_ID: call, ...env }), { flags: {}, argv, bind: 'a' })
   // The Codex hook's describe run, then (when Codex is about to ask the person) its PermissionRequest mark.
@@ -638,8 +643,16 @@ test('chat approval in Codex: the run uses its own tool call\'s ticket, and only
   await assert.rejects(run('exec-2', { CODEX_THREAD_ID: 'th-2' }), /another Codex chat/)
   await confirm(ctx({ FACTORY_FOREMAN_ASK_SESSION: 'th-1' }), { flags: { 'ask-ticket': 'exec-3' }, argv: [ ...argv, '--ask-ticket', 'exec-3' ], bind: 'a', summary: 's' })
   await assert.rejects(run('exec-3'), /Codex hook didn't check this command/)
-  // Asked in this chat: approved once, recorded as Codex's ask.
-  asked(await mint('exec-4'))
+  // Asked in this chat, marked by the plugin's own PermissionRequest hook: approved once, recorded as Codex's ask.
+  await mint('exec-4')
+  const { decide } = await import('../apm/guard/approve-guard.mjs')
+  const transcript = join(asks, 'chat.jsonl')
+  writeFileSync(transcript, `${JSON.stringify({ type: 'turn_context', payload: { approval_policy: 'on-request', approvals_reviewer: 'user' } })}\n`)
+  const before = process.env.FACTORY_FOREMAN_ASKS_DIR
+  process.env.FACTORY_FOREMAN_ASKS_DIR = asks
+  try {
+    assert.equal(decide({ session_id: 'th-1', turn_id: 'tu-1', transcript_path: transcript, cwd: asks, hook_event_name: 'PermissionRequest', model: 'gpt', permission_mode: 'default', tool_name: 'Bash', tool_input: { command: 'factory-foreman approve design v1' } }, { harness: 'codex' }), null)
+  } finally { if (before === undefined) delete process.env.FACTORY_FOREMAN_ASKS_DIR; else process.env.FACTORY_FOREMAN_ASKS_DIR = before }
   assert.deepEqual(await run('exec-4'), { via: 'codex-ask', session: digest('th-1'), call: digest('exec-4') })
   await assert.rejects(run('exec-4'), /Codex hook didn't check this command/)
 })
