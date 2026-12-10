@@ -19,7 +19,7 @@ test('refuses an unknown command with exit code 1', async () => {
 test('the retired relay command says approvals moved to the app\'s Allow (D67)', async () => {
   const out = await main([ 'relay', 'on', 'claude-app' ])
   assert.equal(out.code, 1)
-  assert.match(out.err, /Relayed card approvals were removed \(D67\): in Claude Code the agent runs the command and you tap Allow/)
+  assert.match(out.err, /Relayed card approvals were removed \(D67\): the agent runs the command and you tap Allow in Claude Code, or Approve in Codex/)
 })
 
 test('runs as a bin', () => {
