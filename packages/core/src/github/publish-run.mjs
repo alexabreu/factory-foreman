@@ -94,7 +94,7 @@ export async function publishRun({ env, run = ghRunner({ env }), log = console.l
       }
     }
     if (status?.status === 'enqueued' || status?.status === 'pending') throw new Error(`GitHub's merge of #${op.pr} is still ${status.status === 'enqueued' ? 'in a merge queue' : 'pending'}; once it's merged, run the command again to record it`)
-    if (status?.status !== 'merged') throw new Error(`GitHub's merge of #${op.pr} ended ${status?.status ?? 'without a status'}: ${JSON.stringify(status?.details ?? {})}`)
+    if (status?.status !== 'merged') throw new Error(`GitHub's merge of #${op.pr} ended ${status?.status ?? 'without a status'}${pr.isDraft ? ' (it was marked ready for review first)' : ''}: ${JSON.stringify(status?.details ?? {})}`)
     // Merged, and at the head that was approved.
     const after = await github.pr(op.pr)
     if (after.state !== 'MERGED' || after.headRefOid !== op.sha) throw new Error(`#${op.pr} is ${String(after.state).toLowerCase()} at ${String(after.headRefOid).slice(0, 7)} after the merge, not merged at ${op.sha.slice(0, 7)}`)
