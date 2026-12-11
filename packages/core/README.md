@@ -162,9 +162,10 @@ Claude Code sends a hook's "ask" to the person, not to its classifier, and in a
 Claude project thread the prompt appears in that thread for the person to tap.
 Asking again replaces the earlier ticket for the same thing.
 
-The guard's rules on `gh` merges and reviews, and the merge ask below, apply
-only in a repo that uses factory-foreman (a `factory-foreman.config.json` in the
-session's folder or a parent): the plugin runs in all of the person's projects,
+The guard's rules on `gh` merges, reviews and comments, and the merge ask
+below, apply only in a repo that uses factory-foreman (a
+`factory-foreman.config.json` in the session's folder or a parent, up to the
+repo's root); hand-written records are refused everywhere: the plugin runs in all of the person's projects,
 and leaves the others alone (D76).
 
 Merging a pull request through `gh` is asked about too (D75), in one fixed

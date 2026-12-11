@@ -196,7 +196,7 @@ sequenceDiagram
 ```
 
 The guard denies the other routes it can see: `gh pr review`, `gh pr merge`, API writes of reviews and merges,
-and hand-written records. Its `gh` rules, the merge ask included, apply only in a repo that uses factory-foreman
+and hand-written records. Its `gh` rules, the merge ask included, apply only in a repo that uses factory-foreman (hand-written records are refused everywhere)
 (a `factory-foreman.config.json` in the session's folder or a parent, up to the repo's root), since the plugin is
 installed for the person and runs in all their projects (D76). One exception, in Claude Code only: `gh pr merge` in one fixed shape (repo, number,
 head commit and merge style, nothing else) is asked about instead (D75, `apm/guard/merge-ask.mjs`). The hook

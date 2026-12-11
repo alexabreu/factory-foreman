@@ -492,6 +492,12 @@ test('the guard\'s gh rules apply only in a repo that uses factory-foreman, not 
     // factory-foreman's own commands and files stay guarded everywhere.
     assert.equal(at(other, 'factory-foreman approve shape v1').code, 2)
     assert.equal(at(other, `cat ~/.factory-foreman/${'asks'}/x`).code, 2)
+    assert.equal(at(other, `gh issue comment 1 -R o/factory --body '<!-- factory-foreman:${'record'} {} -->'`).code, 2)
+    // A worktree inside a factory-foreman repo (its .git is a file) is guarded; a nested repo below the config isn't.
+    mkdirSync(join(factory, 'wt')); writeFileSync(join(factory, 'wt', '.git'), 'gitdir: x'); writeFileSync(join(factory, 'wt', 'factory-foreman.config.json'), '{}')
+    mkdirSync(join(factory, 'nested', '.git'), { recursive: true })
+    assert.equal(at(join(factory, 'wt'), 'gh pr review 3 --approve').code, 2)
+    assert.equal(at(join(factory, 'nested'), 'gh pr review 3 --approve'), null)
     // A factory-foreman repo, from any folder in it, and a payload with no folder: guarded.
     for (const cwd of [ factory, join(factory, 'src'), undefined ]) assert.equal(at(cwd, 'gh pr review 3 --approve').code, 2, String(cwd))
   } finally {
