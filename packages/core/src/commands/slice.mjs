@@ -29,7 +29,7 @@ import { SET_PREVIEW, checkShowScript, replayShowScripts } from '../slices/show.
 import { loadSlice, postSliceRecord, writeSlice } from '../slices/state.mjs'
 import { inCodexSandbox } from '../state/local.mjs'
 import { confirm, confirmPath, requireTerminal } from '../approval/ask.mjs'
-import { parseDraft } from '../steps/structure.mjs'
+import { parseDraft, withoutChanges } from '../steps/structure.mjs'
 import { matchesAny } from '../util/glob.mjs'
 import { changedFiles, currentBranch, git, gitTest, head, lineCounts, requireWritableGit, topLevel } from '../util/git.mjs'
 import { approvedBody, loadIssue } from './common.mjs'
@@ -216,9 +216,9 @@ function testsBrief({ n, s, plan, shapeBody, designBody, pinned, config }) {
     plan.visual.length ? `- One show script per visual AC (${plan.visual.join(', ')}), a JSON file matching ${config.tests.show.files.join(', ')}: { "ac": "AC-n", "says": "what a reviewer sees", "url": "/", "steps": [ { "fill": "<test id>", "text": "…" }, { "click": "<test id>" }, { "check": "<test id>" }, { "select": "<test id>", "value": "…" }, { "wait": "<test id>" } ] }. Where a contract's test id is a control's accessible name, a fill, click or check step takes { "role": "button", "name": "<that name>" }; a wait also takes milliseconds, e.g. { "wait": 15000 }, for an app that loads before its controls exist. The url is the page the app shows on its own (a Storybook story: its iframe.html?id=… page).` : '- This slice has no visual AC, so no show scripts.',
     `- Commit only these test and show-script files, as one commit on the slice branch, then run: factory-foreman slice tests ${s} --save`,
     '',
-    `<shape version="${pinned.shape.version}">`, shapeBody.trim(), '</shape>',
+    `<shape version="${pinned.shape.version}">`, withoutChanges(shapeBody).trim(), '</shape>',
     '',
-    `<design version="${pinned.design.version}">`, designBody.trim(), '</design>',
+    `<design version="${pinned.design.version}">`, withoutChanges(designBody).trim(), '</design>',
   ].join('\n')
 }
 

@@ -103,7 +103,10 @@ sequenceDiagram
    slices and wireframes unchanged; keeps the approval) or material (a new version that needs approval, naming the slices it affects).
    An amended version opens with "Changed since vN, because …": the reason, the items added, changed and removed, and the
    slices it touches (`src/steps/changes.mjs`). The block is the factory's: a draft read back from that version drops it, a
-   draft that contains it is refused, and the Allow prompt for an amended version repeats the reason. Merged slices stay as they
+   draft that contains it is refused (with a pointer to `draft --reset`), reviewer and test-writer briefs leave it out, and the
+   Allow prompt for an amended version repeats the reason. While a material amendment awaits approval, the next version (checkpoint
+   or amend) is still measured against the last approved one and carries the reason forward. One function in `structure.mjs`,
+   `structuralItems`, says what counts as a structural item; minor-vs-material, the block and the affected slices all build on it. Merged slices stay as they
    are; once a material amendment is approved, every open slice pinned to the older version is stale (status says so, and its
    tests can't be written) until it is rebuilt against the new one (D77).
 4. **Slices.** Each slice gets its own branch, `factory-foreman/<n>-slice-<k>`, with a draft PR stacked on the

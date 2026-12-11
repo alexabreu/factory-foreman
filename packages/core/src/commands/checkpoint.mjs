@@ -5,8 +5,8 @@ import { writeDecisions } from '../issue/decisions.mjs'
 import { addChangelogLine, inert, setSection, updateBody, withDecisionsLine } from '../issue/sections.mjs'
 import { statusLine } from '../issue/status.mjs'
 import { postedBody, readDraftFile, requireReview, reviewersFor } from '../review/briefs.mjs'
-import { checkStructure, parseDraft, structuralBlocks } from '../steps/structure.mjs'
-import { changedItems, changesBlock, withoutChanges } from '../steps/changes.mjs'
+import { checkStructure, parseDraft, structuralBlocks, withoutChanges } from '../steps/structure.mjs'
+import { changedItems, changesBlock } from '../steps/changes.mjs'
 import { affectedSlices } from '../slices/plan.mjs'
 import { localMedia, publishMedia } from '../media/media.mjs'
 import { sha256 } from './wireframes.mjs'
@@ -86,21 +86,34 @@ async function post(ctx, { step, file: given, amend: amending }) {
   // The recorded version as a draft: without the "Changed since" block an amendment opened with.
   const recordedDraft = recordedBody === null ? null : withoutChanges(recordedBody)
 
+  // A material amendment still awaiting approval: the next version, by
+  // checkpoint or amend, is still an amendment of the last approved one, so
+  // it keeps the "Changed since" block (and the reason, unless a new one is given).
+  const pending = info.latest?.amend && !info.latest.minor && !isApproved(info) ? info.latest : null
+  if (!amending && pending) amending = { reason: pending.reason }
+
   // An amendment changes an approved version. It is minor when every block
   // other work depends on is unchanged, and then keeps the approval.
+  let since = null
+  let sinceBody = null
   if (amending) {
     if (!info.latest) throw new Refusal(`${title(step)} has no posted version on #${n} to amend. Checkpoint it instead.`)
-    if (!isApproved(info)) throw new Refusal(`${title(step)} ${info.latest.version} isn't approved, so there is nothing to amend: change the draft and run factory-foreman checkpoint ${step}.`)
+    if (!isApproved(info) && !pending) throw new Refusal(`${title(step)} ${info.latest.version} isn't approved, so there is nothing to amend: change the draft and run factory-foreman checkpoint ${step}.`)
     if (recordedBody === null) throw new Refusal(`Can't find ${title(step)} ${info.latest.version} in its artifact's history to compare the amendment with.`)
-    if (sameText(recordedDraft, body)) throw new Refusal(`The draft is the same as ${title(step)} ${info.latest.version}; nothing to amend.`)
-    amending.minor = structuralBlocks(parseDraft(recordedBody)) === structuralBlocks(draft)
+    if (sameText(recordedDraft, body)) throw new Refusal(`The draft is the same as ${title(step)} ${info.latest.version}; nothing to ${pending ? 'post' : 'amend'}.`)
+    since = pending ? info.approvedCheckpoint?.version : info.latest.version
+    sinceBody = pending ? approvedBody(info) : recordedBody
+    if (!since || sinceBody === null) throw new Refusal(`Can't find the approved ${title(step)} in its artifact's history to compare the amendment with.`)
+    // Amending a pending amendment is material too: a new version to approve.
+    amending.minor = !pending && structuralBlocks(parseDraft(sinceBody)) === structuralBlocks(draft)
     amending.carries = info.approved.version
+    amending.since = since
     // The slices built on what changed: none for a minor amendment.
     const approvedDesign = step === 'shape' ? approvedBody(state.steps.design) : null
-    amending.slices = amending.minor ? [] : affectedSlices({ step, before: parseDraft(recordedBody), after: draft, design: approvedDesign ? parseDraft(approvedDesign) : null })
+    amending.slices = amending.minor ? [] : affectedSlices({ step, before: parseDraft(sinceBody), after: draft, design: approvedDesign ? parseDraft(approvedDesign) : null })
   }
   // An amended version opens with what changed since the one it amends, and why.
-  const posting = amending ? changesBlock({ step, previous: info.latest.version, reason: amending.reason, changes: changedItems(parseDraft(recordedBody), draft), slices: amending.slices, minor: amending.minor }) + body : body
+  const posting = amending ? changesBlock({ step, previous: since, reason: amending.reason, changes: changedItems(parseDraft(sinceBody), draft), slices: amending.slices, minor: amending.minor }) + body : body
 
   // Extracted notes are only guesses until someone keeps or drops them.
   const unconfirmed = entriesSince(readLog(ctx.stateDir()), info.latest?.at, step).filter((e) => e.confirmed === false)
@@ -183,7 +196,7 @@ async function post(ctx, { step, file: given, amend: amending }) {
     // The approved Shape a Design was written against, so slices can check they pin a matching pair.
     ...(shapeVersion ? { shapeVersion } : {}),
     ...(review ? { review: review.hash } : {}),
-    ...(amending ? { amend: true, reason: amending.reason, minor: amending.minor, ...(amending.minor ? { carries: amending.carries } : {}) } : {}),
+    ...(amending ? { amend: true, reason: amending.reason, since: amending.since, minor: amending.minor, ...(amending.minor ? { carries: amending.carries } : {}) } : {}),
   }
   const ask = amending?.minor ? `It's a minor amendment, so it keeps ${amending.carries}'s approval.` : `To approve it, run \`factory-foreman approve ${step} ${version}\`: the agent runs it and you tap Allow when Claude Code asks (Approve in Codex, in a chat set to Ask for approval); in a headless run, in a terminal.`
   const why = amending ? ` Amended because: ${amending.reason.replace(/\s+/g, ' ')}` : ''

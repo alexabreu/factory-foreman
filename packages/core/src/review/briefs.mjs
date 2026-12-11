@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Refusal } from '../errors.mjs'
 import { hash } from '../issue/records.mjs'
-import { parseDraft } from '../steps/structure.mjs'
+import { parseDraft, withoutChanges } from '../steps/structure.mjs'
 
 export const SECOND_OPINION = 'second-opinion'
 export const SETTLEMENTS = [ 'accepted', 'changed', 'overruled' ]
@@ -62,7 +62,7 @@ export function brief({ reviewer, step, issue, draft, shape, shapeVersion, image
     postedBody(draft).trimEnd(),
     '</draft>',
   ]
-  if (step === 'design' && shape) parts.push('', `The approved Shape (${shapeVersion}) it builds on:`, '', '<shape>', shape.body.trim(), '</shape>')
+  if (step === 'design' && shape) parts.push('', `The approved Shape (${shapeVersion}) it builds on:`, '', '<shape>', withoutChanges(shape.body).trim(), '</shape>')
   if (images.length) {
     parts.push('', 'Open and look at each wireframe image before you review: check it against its visual acceptance criterion (the layout, the states it shows, the labels matching the contracts\' accessible names) and for accessibility (reading and focus order, visible labels, contrast, target size).')
     for (const i of images) parts.push(`- ${i.id} ${i.state}: ${i.path ?? `not available in this checkout (${i.url}); say so in a finding, since you can't review it`}`)
