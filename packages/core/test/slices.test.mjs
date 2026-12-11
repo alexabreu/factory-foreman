@@ -697,6 +697,8 @@ test('the gate classifies base failures: assertion, import of an added file, loc
   // A package that can't be found where nothing is installed: install first, not a wrong import.
   assert.match(classify("Error: Cannot find module '@playwright/test' imported from /tmp/ffg-Ab12/a/e2e/a.e2e.ts", { ...ctx, installed: false }).why, /^imports the package @playwright\/test, but the repo's dependencies aren't installed \(no node_modules\): install them first$/)
   assert.match(classify("Cannot find package 'left-pad'", ctx).why, /isn't a file the slice adds/)
+  assert.equal(classify('Failed to resolve import "./counter" from "e2e/a.ts". Does the file exist?', { ...ctx, owned: [ 'e2e/counter.ts' ], installed: false }).ok, true)
+  assert.match(classify("Cannot find module '../x' imported from /tmp/x/base/e2e/a.mjs", { ...ctx, installed: false }).why, /isn't a file the slice adds/)
   assert.match(classify("Cannot find module '/tmp/x/base/src/ap.mjs' imported from /tmp/x/base/e2e/a.mjs", { ...ctx, installed: false }).why, /isn't a file the slice adds/)
   assert.deepEqual(classify("locator.click: Timeout 5000ms exceeded.\nCall log:\n  - waiting for getByTestId('count')", ctx), { kind: 'locator', detail: 'count', ok: true, why: "waits for test id count, which the slice's contract adds" })
   assert.equal(classify("Error: expect(locator).toBeVisible() failed\nLocator: getByTestId('summary')\nReceived: <element(s) not found>", ctx).ok, false)
@@ -747,6 +749,8 @@ test('a test id named only in a show script or factory-foreman file is still new
   dev.g('add', '-f', 'tools/.factory-foreman/7/x.json'); dev.g('commit', '-q', '-m', 'state')
   const fresh = await newTestIds(dev.ctx(), { base: dev.g('rev-parse', 'HEAD'), testIds: [ 'count', 'clear-read', 'reset-button' ], top: dev.cwd, show: CONFIG.tests.show.files })
   assert.deepEqual(fresh, [ 'clear-read', 'reset-button' ])
+  // git failing isn't an answer: the gate refuses rather than call the id new.
+  await assert.rejects(newTestIds(dev.ctx(), { base: 'no-such-ref', testIds: [ 'count' ], top: dev.cwd }), /Looking for test id count at no-such-ref failed: fatal/)
 })
 
 test('the gate tells a test file that checks something from one that only runs code', () => {

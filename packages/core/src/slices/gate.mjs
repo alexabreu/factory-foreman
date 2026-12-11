@@ -24,6 +24,7 @@ import { Refusal } from '../errors.mjs'
 import { acsIn } from './plan.mjs'
 import { matchesAny } from '../util/glob.mjs'
 import { git } from '../util/git.mjs'
+import { STATE_DIR } from '../state/local.mjs'
 
 const attr = (tag, name) => tag.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1] ?? ''
 const unescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&amp;/g, '&')
@@ -218,7 +219,7 @@ export function classify(text, { owned, testIds, known = null, installed = true 
     // A path inside the gate's checkout reads as the repo's own path.
     const shown = spec.replace(/^.*\/ffg-[^/]+\/[ab]\//, '')
     // A package that can't be found where nothing is installed: no install, not a wrong import.
-    if (!installed && /^(?:@[\w.-]+\/)?[\w.-]+(?:\/|$)/.test(spec)) return { kind: 'import', detail: spec, ok: false, why: `imports the package ${shown}, but the repo's dependencies aren't installed (no node_modules): install them first` }
+    if (!ok && !installed && !/^[./]/.test(spec) && /^(?:@[\w.-]+\/)?[\w.-]+(?:\/|$)/.test(spec)) return { kind: 'import', detail: spec, ok: false, why: `imports the package ${shown}, but the repo's dependencies aren't installed (no node_modules): install them first` }
     return { kind: 'import', detail: spec, ok, why: ok ? `imports ${shown}, which the slice adds` : `imports ${shown}, which isn't a file the slice adds: the test can't reach the code it's meant to test` }
   }
   // A locator that never found its element; one that found it and saw the
@@ -330,6 +331,9 @@ async function addedLines(ctx, { from, to, path, top }) {
   return r.stdout.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => l.slice(1)).join('\n')
 }
 
+// Where the repo has its packages installed: its root and the tests' folder.
+const installedAt = (top, cwd) => [ ...new Set([ '.', cwd ]) ].filter((rel) => existsSync(join(top, rel, 'node_modules')))
+
 // The repo's tree at a commit, with the frozen tests and installed packages.
 export async function exportAt(ctx, { sha, into, top, tests = [], testsCommit = null, cwd = '.', packages = 'link' }) {
   mkdirSync(into, { recursive: true })
@@ -344,9 +348,8 @@ export async function exportAt(ctx, { sha, into, top, tests = [], testsCommit = 
     mkdirSync(dirname(join(into, path)), { recursive: true })
     writeFileSync(join(into, path), blob.stdout)
   }
-  for (const rel of new Set([ '.', cwd ])) {
-    const modules = join(top, rel, 'node_modules')
-    if (existsSync(modules) && existsSync(join(into, rel)) && !existsSync(join(into, rel, 'node_modules'))) await installedPackages(ctx, modules, join(into, rel, 'node_modules'), packages)
+  for (const rel of installedAt(top, cwd)) {
+    if (existsSync(join(into, rel)) && !existsSync(join(into, rel, 'node_modules'))) await installedPackages(ctx, join(top, rel, 'node_modules'), join(into, rel, 'node_modules'), packages)
   }
   if (!existsSync(join(into, cwd))) throw new Refusal(`tests.ac.cwd (${cwd}) isn't in the tree at ${sha.slice(0, 12)}.`)
 }
@@ -376,8 +379,10 @@ export async function newTestIds(ctx, { base, testIds, top, show = [] }) {
   for (const id of testIds) {
     const quoted = [ `"${id}"`, `'${id}'`, `\`${id}\`` ].flatMap((q) => [ '-e', q ])
     const r = await ctx.exec([ 'git', 'grep', '-l', '-z', '-F', ...quoted, base, '--', '.' ], { cwd: top, timeout: 120_000 })
+    // 1 is no match; anything else is git failing, not an answer.
+    if (r.code !== 0 && r.code !== 1) throw new Refusal(`Looking for test id ${id} at ${base.slice(0, 12)} failed: ${String(r.stderr || r.stdout).trim().split('\n').at(-1) || `git exited with code ${r.code}`}`)
     const files = r.code === 0 ? r.stdout.split('\0').filter(Boolean).map((f) => f.slice(base.length + 1)) : []
-    if (!files.some((f) => !/(?:^|\/)\.factory-foreman\//.test(f) && !matchesAny(f, show))) fresh.push(id)
+    if (!files.some((f) => !f.split('/').slice(0, -1).includes(STATE_DIR) && !matchesAny(f, show))) fresh.push(id)
   }
   return fresh
 }
@@ -398,7 +403,7 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
   const named = (c) => c.file && shared.has(c.file) ? (samePath(c.name, c.file) ? '' : c.name) : `${c.name} ${c.file ?? ''}`
   const recording = providers.filter((p) => p.headRun)
   const ids = await newTestIds(ctx, { base, testIds, top, show: config.tests.show?.files ?? [] })
-  const installed = [ '.', config.tests.ac.cwd ?? '.' ].some((rel) => existsSync(join(top, rel, 'node_modules')))
+  const installed = installedAt(top, config.tests.ac.cwd ?? '.').length > 0
   const work = mkdtempSync(join(tmpdir(), 'ffg-'))
   try {
     for (const [ side, sha ] of baseOnly ? [ [ 'base', base ] ] : [ [ 'base', base ], [ 'head', head ] ]) {
