@@ -10,7 +10,12 @@
 //           `factory-foreman wireframes design`, one or more per visual AC,
 //           "![AC-n <state>, sha256:<hash>](<this repo's design/AC-n.png at a commit>?raw=true)"
 // Either may hold ```show JSON blocks; slices use them from phase 3.
-import { withoutChanges } from './changes.mjs'
+
+// An amended version opens with a "Changed since" block (see changes.mjs).
+// It isn't part of the draft: parsing, and reading a version back as a draft, drop it.
+export const CHANGED_SINCE = 'factory-foreman:changed-since'
+const CHANGES_BLOCK = /^<!-- factory-foreman:changed-since -->\n[\s\S]*?\n<!-- \/factory-foreman:changed-since -->\n*/
+export const withoutChanges = (text) => String(text).replace(/\r\n/g, '\n').replace(CHANGES_BLOCK, '')
 
 // A fence opens with three or more backticks or tildes, indented at most three
 // spaces, and closes on the same character at least as long, with nothing after.
@@ -174,7 +179,8 @@ export function parseDraft(text) {
 export function checkStructure(step, draft, { budgets, shape, repo } = {}) {
   const problems = []
   const words = budgets?.words ?? {}
-  if (/<!--\s*\/?factory-foreman:/.test(draft.body)) problems.push('The draft mustn\'t contain "factory-foreman:" markers; they belong to the issue body.')
+  if (new RegExp(`<!--\\s*\\/?${CHANGED_SINCE}`).test(draft.body)) problems.push(`The draft holds a "Changed since" block, which the factory writes on each amendment. Start from the latest version with factory-foreman draft ${step} --reset, which leaves it out, and fold your changes back in.`)
+  else if (/<!--\s*\/?factory-foreman:/.test(draft.body)) problems.push('The draft mustn\'t contain "factory-foreman:" markers; they belong to the issue body.')
   if (draft.unclosedFence) problems.push('A code block is never closed; close it with a line of matching backticks or tildes.')
   if (!draft.lead) problems.push('Start with a lead paragraph before the first section.')
   else if (words.lead && draft.leadWords > words.lead) problems.push(`The lead is ${draft.leadWords} words; the budget is ${words.lead}.`)
@@ -243,20 +249,38 @@ export function checkStructure(step, draft, { budgets, shape, repo } = {}) {
   return problems
 }
 
-// The parts of a draft that other work depends on: the acceptance criteria,
-// the contracts, the visual behaviors, the slices and the wireframe images. Two drafts with the same
-// blocks differ only in wording, so an amendment between them is minor.
-// Whitespace inside a criterion or behavior is normalised; anything else
-// (an added word in a criterion, a changed ID or visual flag, a slice owning
-// different criteria or files) is material. A slice's title is wording.
-const squash = (s) => String(s).replace(/\s+/g, ' ').trim()
-export function structuralBlocks(draft) {
-  return JSON.stringify({
-    criteria: draft.criteria.map((c) => [ c.id, squash(c.criterion), c.visual ]),
-    contracts: draft.contracts.map((c) => (c.error ? { error: true } : c.value)),
-    visualBehaviors: draft.visualBehaviors.map((v) => [ v.id, squash(v.text) ]),
-    slices: draft.slices.map((s) => [ s.n, s.acs, s.files ]),
-    // The image's content, not the commit it was pushed in: re-pushing the same image is wording.
-    wireframes: draft.wireframes.map((w) => [ w.id, w.state, w.hash ?? w.url ]),
-  })
+export const squash = (s) => String(s).replace(/\s+/g, ' ').trim()
+
+// The parts of a draft that other work depends on, one item each, keyed the
+// way a person names them: the acceptance criteria (AC-n), the contracts, the
+// visual behaviors, the slices and the wireframe images. Each value is what
+// makes a change to that item material. Whitespace inside a criterion or
+// behavior is normalised; anything else (an added word in a criterion, a
+// changed ID or visual flag, a slice owning different criteria or files) is
+// material. A slice's title is wording. Two items with one key (two contracts
+// with one name) stay two: the second is "<key> #2".
+export function structuralItems(draft) {
+  const out = new Map()
+  const put = (key, kind, value, item) => {
+    let k = key
+    for (let i = 2; out.has(k); i++) k = `${key} #${i}`
+    out.set(k, { kind, value: JSON.stringify(value), item })
+  }
+  for (const c of draft.criteria) put(c.id, 'criterion', [ squash(c.criterion), c.visual ], c)
+  draft.contracts.forEach((c, i) => put(c.error ? `contract #${i + 1}` : `contract ${c.value.name}`, 'contract', c.error ? { error: true } : c.value, c.error ? null : c.value))
+  for (const v of draft.visualBehaviors) put(`visual behavior ${v.id}`, 'visual', squash(v.text), v)
+  for (const sl of draft.slices) put(`slice ${sl.n}`, 'slice', [ sl.acs, sl.files ], sl)
+  // The image's content, not the commit it was pushed in: re-pushing the same image is wording.
+  for (const w of draft.wireframes) put(`wireframe ${w.id} ${w.state}`, 'wireframe', w.hash ?? w.url, w)
+  return out
 }
+
+// The keys whose items were added, changed or removed between two drafts.
+export function changedKeys(before, after) {
+  const old = structuralItems(before)
+  const now = structuralItems(after)
+  return new Set([ ...old.keys(), ...now.keys() ].filter((k) => old.get(k)?.value !== now.get(k)?.value))
+}
+
+// Two drafts with the same items differ only in wording, so an amendment between them is minor.
+export const structuralBlocks = (draft) => JSON.stringify([ ...structuralItems(draft) ].map(([ k, v ]) => [ k, v.value ]))
