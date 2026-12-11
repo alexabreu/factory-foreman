@@ -66,6 +66,8 @@ every command, the config, hooks, the AC gate, evidence and known limitations.
 
 | Doc | What it's for |
 | --- | --- |
+| [docs/product.md](docs/product.md) | What it's for, who it's for, and what it doesn't do |
+| [docs/getting-started.md](docs/getting-started.md) | One feature from an issue to merged slices, as you see it |
 | [docs/architecture.md](docs/architecture.md) | How it's built today, with diagrams |
 | [docs/github-app.md](docs/github-app.md) | The App: what it writes, its permissions, the publisher, installing it |
 | [packages/core/README.md](packages/core/README.md) | The CLI reference |
