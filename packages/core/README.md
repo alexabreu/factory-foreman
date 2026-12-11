@@ -306,9 +306,11 @@ or the repo root, and judges each failure by its message, not the code frame
 quoting the test. At base every test must fail for a reason the slice fixes: an
 assertion, an import of a file the slice owns and base doesn't have, or a
 locator waiting for a test id the slice's contract adds (one base doesn't
-quote outside its show scripts). A test that passes at base, or fails any other way (a page that won't
-load, importing an existing file under a wrong name), is refused. At head the
-runner must exit 0 and every frozen file and owned AC must have a passing test.
+quote outside its show scripts). A test that passes at base, or fails any other
+way (a page that won't load, importing an existing file under a wrong name), is
+refused; a package that can't be found while the repo has no `node_modules`
+asks for an install first. At head the runner must exit 0 and every frozen file
+and owned AC must have a passing test.
 The gate proves the tests fail before and pass after; whether they assert
 enough is for the reviewers.
 

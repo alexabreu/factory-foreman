@@ -200,8 +200,9 @@ const noExt = (p) => p.replace(/\.[cm]?[jt]sx?$/, '')
 
 // Why a test failed at base, and whether that's a failure the slice fixes.
 // `owned` are the files the slice adds; `testIds` the contract's ids base lacks.
-// `known` are other test ids base already has (null: not checked).
-export function classify(text, { owned, testIds, known = null }, type = '') {
+// `known` are other test ids base already has (null: not checked);
+// `installed` whether the repo has its packages installed (node_modules).
+export function classify(text, { owned, testIds, known = null, installed = true }, type = '') {
   const message = failureMessage(text)
   const imported = message.match(IMPORT)
   if (imported) {
@@ -216,6 +217,8 @@ export function classify(text, { owned, testIds, known = null }, type = '') {
     }
     // A path inside the gate's checkout reads as the repo's own path.
     const shown = spec.replace(/^.*\/ffg-[^/]+\/[ab]\//, '')
+    // A package that can't be found where nothing is installed: no install, not a wrong import.
+    if (!installed && /^(?:@[\w.-]+\/)?[\w.-]+(?:\/|$)/.test(spec)) return { kind: 'import', detail: spec, ok: false, why: `imports the package ${shown}, but the repo's dependencies aren't installed (no node_modules): install them first` }
     return { kind: 'import', detail: spec, ok, why: ok ? `imports ${shown}, which the slice adds` : `imports ${shown}, which isn't a file the slice adds: the test can't reach the code it's meant to test` }
   }
   // A locator that never found its element; one that found it and saw the
@@ -395,6 +398,7 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
   const named = (c) => c.file && shared.has(c.file) ? (samePath(c.name, c.file) ? '' : c.name) : `${c.name} ${c.file ?? ''}`
   const recording = providers.filter((p) => p.headRun)
   const ids = await newTestIds(ctx, { base, testIds, top, show: config.tests.show?.files ?? [] })
+  const installed = [ '.', config.tests.ac.cwd ?? '.' ].some((rel) => existsSync(join(top, rel, 'node_modules')))
   const work = mkdtempSync(join(tmpdir(), 'ffg-'))
   try {
     for (const [ side, sha ] of baseOnly ? [ [ 'base', base ] ] : [ [ 'base', base ], [ 'head', head ] ]) {
@@ -474,7 +478,7 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
             out.base.push({ name: c.name, file: t, kind: 'skipped', ok: false })
             out.problems.push(`At base, "${c.name}" is skipped; an AC test runs.`)
           } else {
-            const why = classify(c.text, { owned, testIds: ids, known: await knownAt(waitedIds(failureMessage(c.text)).filter((id) => !ids.includes(id))) }, c.type)
+            const why = classify(c.text, { owned, testIds: ids, installed, known: await knownAt(waitedIds(failureMessage(c.text)).filter((id) => !ids.includes(id))) }, c.type)
             out.base.push({ name: c.name, file: t, ...why })
             if (!why.ok) out.problems.push(`At base, "${c.name}" ${why.why}.`)
           }

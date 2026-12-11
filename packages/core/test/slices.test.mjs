@@ -415,6 +415,10 @@ test('slice iterate refuses a hollow test, a file outside the slice, a changed f
   commit(ana, 'AC tests', 'e2e/AC-1.ac.mjs')
   const hollow = (await ana.run('slice', 'tests', '1', '--save')).err
   assert.match(hollow, /don't fail at base for the right reasons[\s\S]*imports .*src\/ap\.mjs, which isn't a file the slice adds/)
+  // A package the repo hasn't installed (no node_modules) asks for an install.
+  put(ana, 'e2e/AC-1.ac.mjs', `import 'left-pad'\n${TEST_1}`)
+  ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
+  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /imports the package left-pad, but the repo's dependencies aren't installed \(no node_modules\): install them first/)
   // A test that passes already doesn't test the slice either.
   put(ana, 'e2e/AC-1.ac.mjs', "export default [ { name: 'AC-1: always fine', run: () => {} } ]\n")
   ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
@@ -690,6 +694,10 @@ test('the gate classifies base failures: assertion, import of an added file, loc
   assert.equal(classify("Cannot find module '/tmp/x/base/src/ap.mjs' imported from /tmp/x/base/e2e/a.mjs", ctx).ok, false)
   assert.equal(classify('Failed to resolve import "./counter" from "e2e/a.ts". Does the file exist?', { ...ctx, owned: [ 'e2e/counter.ts' ] }).ok, true)
   assert.equal(classify("Cannot find package 'left-pad'", ctx).ok, false)
+  // A package that can't be found where nothing is installed: install first, not a wrong import.
+  assert.match(classify("Error: Cannot find module '@playwright/test' imported from /tmp/ffg-Ab12/a/e2e/a.e2e.ts", { ...ctx, installed: false }).why, /^imports the package @playwright\/test, but the repo's dependencies aren't installed \(no node_modules\): install them first$/)
+  assert.match(classify("Cannot find package 'left-pad'", ctx).why, /isn't a file the slice adds/)
+  assert.match(classify("Cannot find module '/tmp/x/base/src/ap.mjs' imported from /tmp/x/base/e2e/a.mjs", { ...ctx, installed: false }).why, /isn't a file the slice adds/)
   assert.deepEqual(classify("locator.click: Timeout 5000ms exceeded.\nCall log:\n  - waiting for getByTestId('count')", ctx), { kind: 'locator', detail: 'count', ok: true, why: "waits for test id count, which the slice's contract adds" })
   assert.equal(classify("Error: expect(locator).toBeVisible() failed\nLocator: getByTestId('summary')\nReceived: <element(s) not found>", ctx).ok, false)
   // An element that's there but wrong is an assertion, which counts.
