@@ -1,6 +1,7 @@
 // Writes as the factory's App, with no App key on the developer's machine (D21, D62).
 //
-// The CLI queues the App's writes (the issue body, comments, issue artifacts, media)
+// The CLI queues the App's writes (the issue body, comments, issue artifacts, media,
+// slice merges)
 // and publishes them in one batch: it uploads the batch to the target repo as a raw
 // blob, kept by refs/factory-foreman/publish/<id>/batch (a blob has no author or
 // commit: the developer's login writes no history), then dispatches the publish
@@ -14,6 +15,11 @@
 // store-media write uploads nothing itself: the CLI has uploaded the files as raw
 // blobs, and the App makes the same commit from them, checks it has the commit id
 // the CLI expects, and keeps it by refs/factory-foreman/media/<n>/<commit>.
+//
+// Merges (D68): a merge-slice write names a slice PR and the head that was approved.
+// The workflow checks, as the App, that the PR is that slice's, into the issue
+// branch, still at that head and approved there (CI is the CLI's check), then merges it through
+// GitHub's asynchronous merge API held to that head, and waits for the result.
 //
 // One batch per command where it can be: a write whose result the command needs
 // (a new artifact's number) or any other GitHub call publishes what's queued first,
@@ -32,6 +38,8 @@ export const OPS = Object.freeze({
   'create-artifact': [ 'issue', 'name', 'body' ],
   'edit-artifact': [ 'issue', 'artifact', 'body' ],
   'store-media': [ 'issue', 'commit', 'date', 'files' ],
+  // The workflow checks the slice's approval and CI itself before it merges (D68).
+  'merge-slice': [ 'issue', 'slice', 'pr', 'sha' ],
 })
 const MAX_MEDIA_FILES = 100
 const SHA1 = /^[0-9a-f]{40}$/
@@ -74,8 +82,8 @@ export function checkBatch(batch, repo) {
     if (extra.length) throw new Error(`Write ${i + 1} (${op.op}) has fields it doesn't take: ${extra.join(', ')}.`)
     for (const k of fields) {
       const v = op[k]
-      const ok = k === 'issue' || k === 'artifact' ? Number.isInteger(v) && v > 0
-        : k === 'commit' ? typeof v === 'string' && SHA1.test(v)
+      const ok = k === 'issue' || k === 'artifact' || k === 'slice' || k === 'pr' ? Number.isInteger(v) && v > 0
+        : k === 'commit' || k === 'sha' ? typeof v === 'string' && SHA1.test(v)
           : k === 'date' ? typeof v === 'string' && DATE.test(v)
             : k === 'files' ? checkMediaFiles(v)
               : typeof v === 'string' && v.length > 0 && v.length <= (k === 'name' ? 100 : op.op.endsWith('artifact') ? MAX_ARTIFACT : MAX_BODY)
