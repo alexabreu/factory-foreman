@@ -10,6 +10,7 @@
 //           `factory-foreman wireframes design`, one or more per visual AC,
 //           "![AC-n <state>, sha256:<hash>](<this repo's design/AC-n.png at a commit>?raw=true)"
 // Either may hold ```show JSON blocks; slices use them from phase 3.
+import { withoutChanges } from './changes.mjs'
 
 // A fence opens with three or more backticks or tildes, indented at most three
 // spaces, and closes on the same character at least as long, with nothing after.
@@ -74,12 +75,14 @@ const stripComments = (text) => text.replace(/<!--[\s\S]*?(-->|$)/g, '')
 
 export function parseDraft(text) {
   const { meta, body } = splitFrontMatter(text)
+  // An amended version's "Changed since" block isn't part of the draft.
+  const content = withoutChanges(body)
   const sections = new Map()
   const fences = []
   const leadLines = []
   let current = null
   let fence = null
-  for (const line of stripComments(body).split('\n')) {
+  for (const line of stripComments(content).split('\n')) {
     if (fence) {
       if (closes(fence.marker, line)) { fences.push({ ...fence, section: current }); fence = null } else fence.lines.push(line)
       if (current) sections.get(current).push({ line, fenced: true })
@@ -161,7 +164,7 @@ export function parseDraft(text) {
     slices,
     wireframes,
     images,
-    words: countWords(body),
+    words: countWords(content),
     leadWords: countWords(lead),
   }
 }

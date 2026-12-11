@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { hash } from '../issue/records.mjs'
 import { parseDraft, splitFrontMatter, withFrontMatter } from '../steps/structure.mjs'
+import { withoutChanges } from '../steps/changes.mjs'
 import { readLog } from '../state/local.mjs'
 import { after, approvedBody, loadIssue, requireStep, title } from './common.mjs'
 import { wireframesDir } from './wireframes.mjs'
@@ -40,7 +41,8 @@ export async function draft(ctx, { positionals, flags }) {
       backup = `${file}.${ctx.now().toISOString().replace(/[:.]/g, '-')}.bak`
       renameSync(file, backup)
     }
-    const body = current?.body ?? SKELETON[step]
+    // An amended version's "Changed since" block belongs to that version, not the next draft.
+    const body = current ? withoutChanges(current.body) : SKELETON[step]
     writeFileSync(file, withFrontMatter({ step, issue: n, base, baseHash: current ? hash(current.body) : '' }, body))
   }
 
