@@ -23,7 +23,7 @@ import { dirname, isAbsolute, join, normalize, posix, relative, sep } from 'node
 import { Refusal } from '../errors.mjs'
 import { acsIn } from './plan.mjs'
 import { matchesAny } from '../util/glob.mjs'
-import { git, gitTest } from '../util/git.mjs'
+import { git } from '../util/git.mjs'
 
 const attr = (tag, name) => tag.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1] ?? ''
 const unescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&amp;/g, '&')
@@ -366,11 +366,15 @@ async function runTests(ctx, { dir, config, tests, providers = [] }) {
 }
 
 // The test ids the slice's contract adds: those base doesn't mention, quoted.
-export async function newTestIds(ctx, { base, testIds, top }) {
+// Show scripts (`show` globs) and factory-foreman's own files only name ids,
+// so a mention there doesn't put an id in base.
+export async function newTestIds(ctx, { base, testIds, top, show = [] }) {
   const fresh = []
   for (const id of testIds) {
     const quoted = [ `"${id}"`, `'${id}'`, `\`${id}\`` ].flatMap((q) => [ '-e', q ])
-    if (!(await gitTest(ctx, [ 'grep', '-q', '-F', ...quoted, base, '--', '.' ], { cwd: top }))) fresh.push(id)
+    const r = await ctx.exec([ 'git', 'grep', '-l', '-z', '-F', ...quoted, base, '--', '.' ], { cwd: top, timeout: 120_000 })
+    const files = r.code === 0 ? r.stdout.split('\0').filter(Boolean).map((f) => f.slice(base.length + 1)) : []
+    if (!files.some((f) => !/(?:^|\/)\.factory-foreman\//.test(f) && !matchesAny(f, show))) fresh.push(id)
   }
   return fresh
 }
@@ -390,7 +394,7 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
   const shared = new Set()
   const named = (c) => c.file && shared.has(c.file) ? (samePath(c.name, c.file) ? '' : c.name) : `${c.name} ${c.file ?? ''}`
   const recording = providers.filter((p) => p.headRun)
-  const ids = await newTestIds(ctx, { base, testIds, top })
+  const ids = await newTestIds(ctx, { base, testIds, top, show: config.tests.show?.files ?? [] })
   const work = mkdtempSync(join(tmpdir(), 'ffg-'))
   try {
     for (const [ side, sha ] of baseOnly ? [ [ 'base', base ] ] : [ [ 'base', base ], [ 'head', head ] ]) {
@@ -425,7 +429,7 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
       // Test ids a locator passes through on the way to a new one must exist at base.
       const seen = new Map()
       const knownAt = async (list) => {
-        for (const id of list) if (!seen.has(id)) seen.set(id, (await newTestIds(ctx, { base, testIds: [ id ], top })).length === 0)
+        for (const id of list) if (!seen.has(id)) seen.set(id, (await newTestIds(ctx, { base, testIds: [ id ], top, show: config.tests.show?.files ?? [] })).length === 0)
         return list.filter((id) => seen.get(id))
       }
       const covered = new Set()

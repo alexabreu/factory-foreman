@@ -15,7 +15,7 @@ import { lex } from '../apm/guard/approve-guard.mjs'
 import { plain } from '../apm/guard/approve-ask.mjs'
 import { PUBLISHER } from '../src/github/publish.mjs'
 import { DEFAULTS } from '../src/config/load.mjs'
-import { acGate, asserts, classify, parseJUnit } from '../src/slices/gate.mjs'
+import { acGate, asserts, classify, newTestIds, parseJUnit } from '../src/slices/gate.mjs'
 import { loadProviders } from '../src/evidence/providers.mjs'
 import { checkSettlements, namedFindings } from '../src/review/briefs.mjs'
 import { acsIn, affectedSlices } from '../src/slices/plan.mjs'
@@ -728,6 +728,17 @@ test('slices pin the approved Shape the Design was written against: a waiting Sh
   ok(await ben.run('approve', 'shape', 'v2'))
   assert.match((await ana.run('slice', 'open', '2')).err, /Design v1 was written against Shape v1, but the approved Shape is v2/)
   assert.match(ok(await ana.run('status')).out, /- 1\. open, .*pinned to Shape v1 \/ Design v1 \(STALE/)
+})
+
+test('a test id named only in a show script or factory-foreman file is still new at base', async () => {
+  const dev = developer(null, 'ana')
+  put(dev, 'src/app.mjs', 'export const ids = [ "count" ]\n')
+  put(dev, 'show/AC-2.json', '{ "steps": [ { "click": "clear-read" } ] }\n')
+  put(dev, 'tools/.factory-foreman/7/x.json', '{ "id": "reset-button" }\n')
+  commit(dev, 'base', 'src/app.mjs', 'show/AC-2.json')
+  dev.g('add', '-f', 'tools/.factory-foreman/7/x.json'); dev.g('commit', '-q', '-m', 'state')
+  const fresh = await newTestIds(dev.ctx(), { base: dev.g('rev-parse', 'HEAD'), testIds: [ 'count', 'clear-read', 'reset-button' ], top: dev.cwd, show: CONFIG.tests.show.files })
+  assert.deepEqual(fresh, [ 'clear-read', 'reset-button' ])
 })
 
 test('the gate tells a test file that checks something from one that only runs code', () => {
