@@ -1,6 +1,6 @@
 {
   "name": "factory-foreman",
-  "version": "0.1.0-alpha.12",
+  "version": "0.1.0-alpha.13",
   "description": "Checkpoints for agent-built features on GitHub: shape, design, slices and verify, with approvals, diffs and test evidence",
   "type": "module",
   "bin": {

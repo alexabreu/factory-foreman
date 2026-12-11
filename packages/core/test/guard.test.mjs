@@ -261,6 +261,8 @@ test('in a Claude Code chat, approve and slice merge ask the person instead of r
   const { decide } = await import(join(plugin, 'apm', 'guard', 'approve-guard.mjs'))
   const bin = join(plugin, 'bin')
   const asks = mkdtempSync(join(tmpdir(), 'ff-asks-'))
+  // The chat works in a repo that uses factory-foreman (the guard's gh rules apply only there).
+  writeFileSync(join(bin, 'factory-foreman.config.json'), '{}')
   // A stand-in for the plugin's CLI: the describe run prints what it would do and a ticket nonce.
   writeFileSync(join(bin, 'factory-foreman'), '#!/bin/sh\ncase "$*" in *--ask-ticket*) printf \'{"summary":"Approve Design v2 on #1","nonce":"%s"}\' "$(printf a%.0s $(seq 32))";; *) echo ran;; esac\n', { mode: 0o755 })
   const saved = { FACTORY_FOREMAN_ASKS_DIR: process.env.FACTORY_FOREMAN_ASKS_DIR, CLAUDE_PLUGIN_ROOT: process.env.CLAUDE_PLUGIN_ROOT }
@@ -341,6 +343,8 @@ test('in a Codex chat set to Ask for approval, the hooks check the command and t
   const { decide } = await import(join(plugin, 'apm', 'guard', 'approve-guard.mjs'))
   const bin = join(plugin, 'bin')
   const asks = mkdtempSync(join(tmpdir(), 'ff-asks-'))
+  // The chat works in a repo that uses factory-foreman (the guard's gh rules apply only there).
+  writeFileSync(join(bin, 'factory-foreman.config.json'), '{}')
   // A stand-in for the plugin's CLI: the describe run writes a ticket as the real one does (slices.test.mjs checks the real one's words).
   writeFileSync(join(bin, 'factory-foreman'), `#!${process.execPath}
 const fs = require('fs'), path = require('path'), crypto = require('crypto')
@@ -474,4 +478,23 @@ test('a merge in its fixed shape is put to the person with what GitHub says the 
   assert.match(decide(cmd, { gh: null }).refuse, /can't find gh/)
   for (const c of [ `${cmd} -d\u00A0`, `${cmd} --subject 'a\nb'`, `gh pr merge 47 -R o/* --match-head-commit ${sha} --squash` ]) assert.match(mergeDecision({}, c, words(c), { gh: '/x', run: () => assert.fail('asked GitHub') }).refuse, /run exactly/, c)
   assert.equal(calls.length, before)
+})
+
+test('the guard\'s gh rules apply only in a repo that uses factory-foreman, not in the person\'s other projects', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ffg-'))
+  try {
+    const other = join(root, 'other'); const factory = join(root, 'factory')
+    for (const d of [ other, factory ]) { mkdirSync(join(d, '.git'), { recursive: true }); mkdirSync(join(d, 'src'), { recursive: true }) }
+    writeFileSync(join(factory, 'factory-foreman.config.json'), '{}')
+    const at = (cwd, command) => decide({ cwd, tool_name: 'Bash', tool_input: { command } })
+    // Another project: gh merges and reviews are the harness's business, not this plugin's.
+    for (const command of [ 'gh pr merge 3 --squash', 'gh pr review 3 --approve', 'gh api -X PUT repos/o/r/pulls/3/merge' ]) assert.equal(at(join(other, 'src'), command), null, command)
+    // factory-foreman's own commands and files stay guarded everywhere.
+    assert.equal(at(other, 'factory-foreman approve shape v1').code, 2)
+    assert.equal(at(other, `cat ~/.factory-foreman/${'asks'}/x`).code, 2)
+    // A factory-foreman repo, from any folder in it, and a payload with no folder: guarded.
+    for (const cwd of [ factory, join(factory, 'src'), undefined ]) assert.equal(at(cwd, 'gh pr review 3 --approve').code, 2, String(cwd))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
