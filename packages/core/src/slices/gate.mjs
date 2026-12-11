@@ -23,7 +23,8 @@ import { dirname, isAbsolute, join, normalize, posix, relative, sep } from 'node
 import { Refusal } from '../errors.mjs'
 import { acsIn } from './plan.mjs'
 import { matchesAny } from '../util/glob.mjs'
-import { git, gitTest } from '../util/git.mjs'
+import { git } from '../util/git.mjs'
+import { STATE_DIR } from '../state/local.mjs'
 
 const attr = (tag, name) => tag.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1] ?? ''
 const unescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&amp;/g, '&')
@@ -200,8 +201,9 @@ const noExt = (p) => p.replace(/\.[cm]?[jt]sx?$/, '')
 
 // Why a test failed at base, and whether that's a failure the slice fixes.
 // `owned` are the files the slice adds; `testIds` the contract's ids base lacks.
-// `known` are other test ids base already has (null: not checked).
-export function classify(text, { owned, testIds, known = null }, type = '') {
+// `known` are other test ids base already has (null: not checked);
+// `installed` whether the repo has its packages installed (node_modules).
+export function classify(text, { owned, testIds, known = null, installed = true }, type = '') {
   const message = failureMessage(text)
   const imported = message.match(IMPORT)
   if (imported) {
@@ -216,6 +218,8 @@ export function classify(text, { owned, testIds, known = null }, type = '') {
     }
     // A path inside the gate's checkout reads as the repo's own path.
     const shown = spec.replace(/^.*\/ffg-[^/]+\/[ab]\//, '')
+    // A package that can't be found where nothing is installed: no install, not a wrong import.
+    if (!ok && !installed && !/^[./]/.test(spec) && /^(?:@[\w.-]+\/)?[\w.-]+(?:\/|$)/.test(spec)) return { kind: 'import', detail: spec, ok: false, why: `imports the package ${shown}, but the repo's dependencies aren't installed (no node_modules): install them first` }
     return { kind: 'import', detail: spec, ok, why: ok ? `imports ${shown}, which the slice adds` : `imports ${shown}, which isn't a file the slice adds: the test can't reach the code it's meant to test` }
   }
   // A locator that never found its element; one that found it and saw the
@@ -327,6 +331,9 @@ async function addedLines(ctx, { from, to, path, top }) {
   return r.stdout.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => l.slice(1)).join('\n')
 }
 
+// Where the repo has its packages installed: its root and the tests' folder.
+const installedAt = (top, cwd) => [ ...new Set([ '.', cwd ]) ].filter((rel) => existsSync(join(top, rel, 'node_modules')))
+
 // The repo's tree at a commit, with the frozen tests and installed packages.
 export async function exportAt(ctx, { sha, into, top, tests = [], testsCommit = null, cwd = '.', packages = 'link' }) {
   mkdirSync(into, { recursive: true })
@@ -341,9 +348,8 @@ export async function exportAt(ctx, { sha, into, top, tests = [], testsCommit = 
     mkdirSync(dirname(join(into, path)), { recursive: true })
     writeFileSync(join(into, path), blob.stdout)
   }
-  for (const rel of new Set([ '.', cwd ])) {
-    const modules = join(top, rel, 'node_modules')
-    if (existsSync(modules) && existsSync(join(into, rel)) && !existsSync(join(into, rel, 'node_modules'))) await installedPackages(ctx, modules, join(into, rel, 'node_modules'), packages)
+  for (const rel of installedAt(top, cwd)) {
+    if (existsSync(join(into, rel)) && !existsSync(join(into, rel, 'node_modules'))) await installedPackages(ctx, join(top, rel, 'node_modules'), join(into, rel, 'node_modules'), packages)
   }
   if (!existsSync(join(into, cwd))) throw new Refusal(`tests.ac.cwd (${cwd}) isn't in the tree at ${sha.slice(0, 12)}.`)
 }
@@ -366,11 +372,17 @@ async function runTests(ctx, { dir, config, tests, providers = [] }) {
 }
 
 // The test ids the slice's contract adds: those base doesn't mention, quoted.
-export async function newTestIds(ctx, { base, testIds, top }) {
+// Show scripts (`show` globs) and factory-foreman's own files only name ids,
+// so a mention there doesn't put an id in base.
+export async function newTestIds(ctx, { base, testIds, top, show = [] }) {
   const fresh = []
   for (const id of testIds) {
     const quoted = [ `"${id}"`, `'${id}'`, `\`${id}\`` ].flatMap((q) => [ '-e', q ])
-    if (!(await gitTest(ctx, [ 'grep', '-q', '-F', ...quoted, base, '--', '.' ], { cwd: top }))) fresh.push(id)
+    const r = await ctx.exec([ 'git', 'grep', '-l', '-z', '-F', ...quoted, base, '--', '.' ], { cwd: top, timeout: 120_000 })
+    // 1 is no match; anything else is git failing, not an answer.
+    if (r.code !== 0 && r.code !== 1) throw new Refusal(`Looking for test id ${id} at ${base.slice(0, 12)} failed: ${String(r.stderr || r.stdout).trim().split('\n').at(-1) || `git exited with code ${r.code}`}`)
+    const files = r.code === 0 ? r.stdout.split('\0').filter(Boolean).map((f) => f.slice(base.length + 1)) : []
+    if (!files.some((f) => !f.split('/').slice(0, -1).includes(STATE_DIR) && !matchesAny(f, show))) fresh.push(id)
   }
   return fresh
 }
@@ -390,7 +402,8 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
   const shared = new Set()
   const named = (c) => c.file && shared.has(c.file) ? (samePath(c.name, c.file) ? '' : c.name) : `${c.name} ${c.file ?? ''}`
   const recording = providers.filter((p) => p.headRun)
-  const ids = await newTestIds(ctx, { base, testIds, top })
+  const ids = await newTestIds(ctx, { base, testIds, top, show: config.tests.show?.files ?? [] })
+  const installed = installedAt(top, config.tests.ac.cwd ?? '.').length > 0
   const work = mkdtempSync(join(tmpdir(), 'ffg-'))
   try {
     for (const [ side, sha ] of baseOnly ? [ [ 'base', base ] ] : [ [ 'base', base ], [ 'head', head ] ]) {
@@ -425,7 +438,7 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
       // Test ids a locator passes through on the way to a new one must exist at base.
       const seen = new Map()
       const knownAt = async (list) => {
-        for (const id of list) if (!seen.has(id)) seen.set(id, (await newTestIds(ctx, { base, testIds: [ id ], top })).length === 0)
+        for (const id of list) if (!seen.has(id)) seen.set(id, (await newTestIds(ctx, { base, testIds: [ id ], top, show: config.tests.show?.files ?? [] })).length === 0)
         return list.filter((id) => seen.get(id))
       }
       const covered = new Set()
@@ -470,7 +483,7 @@ export async function acGate(ctx, { base, head, tests, testsCommit, owned, testI
             out.base.push({ name: c.name, file: t, kind: 'skipped', ok: false })
             out.problems.push(`At base, "${c.name}" is skipped; an AC test runs.`)
           } else {
-            const why = classify(c.text, { owned, testIds: ids, known: await knownAt(waitedIds(failureMessage(c.text)).filter((id) => !ids.includes(id))) }, c.type)
+            const why = classify(c.text, { owned, testIds: ids, installed, known: await knownAt(waitedIds(failureMessage(c.text)).filter((id) => !ids.includes(id))) }, c.type)
             out.base.push({ name: c.name, file: t, ...why })
             if (!why.ok) out.problems.push(`At base, "${c.name}" ${why.why}.`)
           }

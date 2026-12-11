@@ -15,7 +15,7 @@ import { lex } from '../apm/guard/approve-guard.mjs'
 import { plain } from '../apm/guard/approve-ask.mjs'
 import { PUBLISHER } from '../src/github/publish.mjs'
 import { DEFAULTS } from '../src/config/load.mjs'
-import { acGate, asserts, classify, parseJUnit } from '../src/slices/gate.mjs'
+import { acGate, asserts, classify, newTestIds, parseJUnit } from '../src/slices/gate.mjs'
 import { loadProviders } from '../src/evidence/providers.mjs'
 import { checkSettlements, namedFindings } from '../src/review/briefs.mjs'
 import { acsIn, affectedSlices } from '../src/slices/plan.mjs'
@@ -415,6 +415,10 @@ test('slice iterate refuses a hollow test, a file outside the slice, a changed f
   commit(ana, 'AC tests', 'e2e/AC-1.ac.mjs')
   const hollow = (await ana.run('slice', 'tests', '1', '--save')).err
   assert.match(hollow, /don't fail at base for the right reasons[\s\S]*imports .*src\/ap\.mjs, which isn't a file the slice adds/)
+  // A package the repo hasn't installed (no node_modules) asks for an install.
+  put(ana, 'e2e/AC-1.ac.mjs', `import 'left-pad'\n${TEST_1}`)
+  ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
+  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /imports the package left-pad, but the repo's dependencies aren't installed \(no node_modules\): install them first/)
   // A test that passes already doesn't test the slice either.
   put(ana, 'e2e/AC-1.ac.mjs', "export default [ { name: 'AC-1: always fine', run: () => {} } ]\n")
   ana.g('add', 'e2e/AC-1.ac.mjs'); ana.g('commit', '-q', '--amend', '--no-edit')
@@ -690,6 +694,12 @@ test('the gate classifies base failures: assertion, import of an added file, loc
   assert.equal(classify("Cannot find module '/tmp/x/base/src/ap.mjs' imported from /tmp/x/base/e2e/a.mjs", ctx).ok, false)
   assert.equal(classify('Failed to resolve import "./counter" from "e2e/a.ts". Does the file exist?', { ...ctx, owned: [ 'e2e/counter.ts' ] }).ok, true)
   assert.equal(classify("Cannot find package 'left-pad'", ctx).ok, false)
+  // A package that can't be found where nothing is installed: install first, not a wrong import.
+  assert.match(classify("Error: Cannot find module '@playwright/test' imported from /tmp/ffg-Ab12/a/e2e/a.e2e.ts", { ...ctx, installed: false }).why, /^imports the package @playwright\/test, but the repo's dependencies aren't installed \(no node_modules\): install them first$/)
+  assert.match(classify("Cannot find package 'left-pad'", ctx).why, /isn't a file the slice adds/)
+  assert.equal(classify('Failed to resolve import "./counter" from "e2e/a.ts". Does the file exist?', { ...ctx, owned: [ 'e2e/counter.ts' ], installed: false }).ok, true)
+  assert.match(classify("Cannot find module '../x' imported from /tmp/x/base/e2e/a.mjs", { ...ctx, installed: false }).why, /isn't a file the slice adds/)
+  assert.match(classify("Cannot find module '/tmp/x/base/src/ap.mjs' imported from /tmp/x/base/e2e/a.mjs", { ...ctx, installed: false }).why, /isn't a file the slice adds/)
   assert.deepEqual(classify("locator.click: Timeout 5000ms exceeded.\nCall log:\n  - waiting for getByTestId('count')", ctx), { kind: 'locator', detail: 'count', ok: true, why: "waits for test id count, which the slice's contract adds" })
   assert.equal(classify("Error: expect(locator).toBeVisible() failed\nLocator: getByTestId('summary')\nReceived: <element(s) not found>", ctx).ok, false)
   // An element that's there but wrong is an assertion, which counts.
@@ -728,6 +738,19 @@ test('slices pin the approved Shape the Design was written against: a waiting Sh
   ok(await ben.run('approve', 'shape', 'v2'))
   assert.match((await ana.run('slice', 'open', '2')).err, /Design v1 was written against Shape v1, but the approved Shape is v2/)
   assert.match(ok(await ana.run('status')).out, /- 1\. open, .*pinned to Shape v1 \/ Design v1 \(STALE/)
+})
+
+test('a test id named only in a show script or factory-foreman file is still new at base', async () => {
+  const dev = developer(null, 'ana'); dev.g('config', 'user.name', 'Ana'); dev.g('config', 'user.email', 'ana@example.com')
+  put(dev, 'src/app.mjs', 'export const ids = [ "count" ]\n')
+  put(dev, 'show/AC-2.json', '{ "steps": [ { "click": "clear-read" } ] }\n')
+  put(dev, 'tools/.factory-foreman/7/x.json', '{ "id": "reset-button" }\n')
+  commit(dev, 'base', 'src/app.mjs', 'show/AC-2.json')
+  dev.g('add', '-f', 'tools/.factory-foreman/7/x.json'); dev.g('commit', '-q', '-m', 'state')
+  const fresh = await newTestIds(dev.ctx(), { base: dev.g('rev-parse', 'HEAD'), testIds: [ 'count', 'clear-read', 'reset-button' ], top: dev.cwd, show: CONFIG.tests.show.files })
+  assert.deepEqual(fresh, [ 'clear-read', 'reset-button' ])
+  // git failing isn't an answer: the gate refuses rather than call the id new.
+  await assert.rejects(newTestIds(dev.ctx(), { base: 'no-such-ref', testIds: [ 'count' ], top: dev.cwd }), /Looking for test id count at no-such-ref failed: fatal/)
 })
 
 test('the gate tells a test file that checks something from one that only runs code', () => {

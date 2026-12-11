@@ -11,6 +11,9 @@ import { appendFileSync, closeSync, constants, copyFileSync, existsSync, mkdirSy
 import { join, resolve } from 'node:path'
 import { Refusal } from '../errors.mjs'
 
+// The state folder's name, at a worktree's root.
+export const STATE_DIR = '.factory-foreman'
+
 const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'ignore' ] }).trim()
 
 export function gitCommonDir(cwd) {
@@ -28,7 +31,7 @@ export function stateRoot(cwd) {
   } catch {
     throw new Refusal(`${cwd} is not inside a git work tree; factory-foreman keeps its state in one.`)
   }
-  const top = join(root, '.factory-foreman')
+  const top = join(root, STATE_DIR)
   try {
     mkdirSync(top, { recursive: true })
   } catch (error) {
