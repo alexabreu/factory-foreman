@@ -41,7 +41,6 @@ async function nextRound(ctx, { step, draft, digest, reviewers }) {
   if (!last) return { ...plain, k: 1, reviewers, record: record(1) }
   // The same draft again: the same round, with the same briefs.
   if (last.hash === digest) {
-    if (rounds.length > 1 && !last.reviewers.length) return { ...plain, k: rounds.length, none: nothingToReview(step, rounds.length - 1) }
     const prior = rounds.length > 1 ? readSaved(dir, step, rounds.at(-2).saved) : null
     // Reviewers new since the round before were briefed in full; they still are.
     const fresh = last.reviewers.filter((r) => !(r in (prior?.reviewers ?? {})))
@@ -53,20 +52,15 @@ async function nextRound(ctx, { step, draft, digest, reviewers }) {
   }
   const saved = readSaved(dir, step, last.saved)
   if (!saved) throw new Refusal(`Save round ${rounds.length}'s settled findings before the next round: factory-foreman review save ${step} --findings <file>.`)
-  // Who reviews again: those whose findings changed the draft, and anyone new since.
+  // Who reviews again: those whose findings changed the draft, and anyone new
+  // since; when no finding changed it, everyone, so no edit goes unreviewed.
   const fresh = reviewers.filter((r) => !(r in (saved.reviewers ?? {})))
-  const again = [ ...new Set([ ...changedBy(saved), ...fresh ]) ].filter((r) => reviewers.includes(r))
+  const named = [ ...new Set([ ...changedBy(saved), ...fresh ]) ].filter((r) => reviewers.includes(r))
+  const again = named.length ? named : reviewers
   const k = rounds.length + 1
-  if (!again.length) {
-    // Recorded with no reviewers, so the save that follows carries every finding over.
-    record(k)([])
-    return { ...plain, k, none: nothingToReview(step, rounds.length) }
-  }
   const brief = preface(last.body, draft, k, saved)
   return { ...plain, k, reviewers: again, preface: (r) => (fresh.includes(r) ? '' : brief(r)), record: record(k) }
 }
-
-const nothingToReview = (step, k) => `No reviewer's finding changed the ${title(step)} draft in round ${k}, so there's nothing to re-review. Save the review of this draft: factory-foreman review save ${step} --findings <file> with no findings needed (round ${k}'s settled findings carry over).`
 
 // A later round's brief: what changed since the round before, and how the
 // reviewer's own findings were settled.
@@ -91,7 +85,6 @@ export async function review(ctx, args) {
   const { draft, shape, shapeVersion, reviewers: all } = await reviewSetup(ctx, step, file)
   const digest = draftHash(draft)
   const round = await nextRound(ctx, { step, draft, digest, reviewers: all })
-  if (round.none) return { out: round.none, json: { step, issue: n, hash: digest, round: round.k, briefs: [] } }
   const reviewers = round.reviewers
   // Each pinned wireframe as a file that is exactly the pinned image.
   const images = []
@@ -105,7 +98,7 @@ export async function review(ctx, args) {
   round.record(reviewers)
 
   if (!flags.headless) {
-    const lines = [ `Review of the ${title(step)} draft for #${n} (draft hash ${digest}), round ${round.k} of ${round.max}${round.k > 1 ? `: only ${reviewers.join(', ')}, on what changed since round ${round.k - 1}` : ''}.` ]
+    const lines = [ `Review of the ${title(step)} draft for #${n} (draft hash ${digest}), round ${round.k} of ${round.max}${round.k > 1 ? `: ${reviewers.length < all.length ? 'only ' : ''}${reviewers.join(', ')}, on what changed since round ${round.k - 1}` : ''}.` ]
     if (!briefs.length) lines.push(`No reviewers are configured for ${step}; checkpoint needs no review.`)
     for (const b of briefs) {
       lines.push('', `=== ${b.reviewer}${b.command ? ` (pipe this brief into: ${b.command.join(' ')})` : ` (run as a subagent: the ${b.reviewer} agent)`} ===`, b.brief)
