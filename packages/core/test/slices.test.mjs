@@ -741,7 +741,7 @@ test('slices pin the approved Shape the Design was written against: a waiting Sh
 })
 
 test('a test id named only in a show script or factory-foreman file is still new at base', async () => {
-  const dev = developer(null, 'ana')
+  const dev = developer(null, 'ana'); dev.g('config', 'user.name', 'Ana'); dev.g('config', 'user.email', 'ana@example.com')
   put(dev, 'src/app.mjs', 'export const ids = [ "count" ]\n')
   put(dev, 'show/AC-2.json', '{ "steps": [ { "click": "clear-read" } ] }\n')
   put(dev, 'tools/.factory-foreman/7/x.json', '{ "id": "reset-button" }\n')
