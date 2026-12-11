@@ -1,6 +1,6 @@
 // PreToolUse guard: an agent's shell may not approve, merge a slice, review or merge a pull request, or post a record; a
 // person does those in their own terminal. Reads the hook payload on stdin and denies (see decide). Zero deps. It stops honest mistakes, not determined ones.
-import { chatDecision, editedPaths, quote, ranDirectly, touchesOwnSettings, touchesPlugins } from './approve-ask.mjs'
+import { chatDecision, editedPaths, factoryRepo, quote, ranDirectly, touchesOwnSettings, touchesPlugins } from './approve-ask.mjs'
 const SKIP = new Set([ 'env', 'command', 'exec', 'nohup', 'time', 'sudo', 'xargs', 'builtin', 'nice', 'timeout', 'watch', 'stdbuf', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}', '--' ])
 const SHELLS = new Set([ 'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish' ]); const base = (t) => t.split('/').pop()
 const VALUE = new Set([ '--issue', '--draft', '--kind', '--step', '--slice', '--findings', '--reason', '--transcript', '--session', '--event', '-R', '--repo' ])
@@ -52,7 +52,7 @@ const args = (t) => t.filter((w, i) => !w.startsWith('-') && !VALUE.has(t[i - 1]
 // An explicit GET reads; a write method or any field makes gh api write.
 const GH_WRITE = (t) => !t.some((w, i) => (/^(-X|--method)$/.test(w) && /^GET$/i.test(t[i + 1])) || /^(-XGET|--method=GET)$/i.test(w)) && t.some((w, i) => (/^(-X|--method)$/.test(w) && /^(POST|PUT|PATCH|DELETE)$/i.test(t[i + 1] ?? '')) || /^(-X|--method=)(POST|PUT|PATCH|DELETE)$/i.test(w) || /^(-f|-F|--field|--raw-field|--input)$/.test(w) || /^--(field|raw-field|input)=/.test(w))
 // Why the command is denied, or null to let it run.
-export function verdict(command, depth = 0) {
+export function verdict(command, depth = 0, { gh = true } = {}) { // gh false: factory-foreman's own commands and files only (outside its repos)
   if (Array.isArray(command)) command = command.map(quote).join(' ')
   if (typeof command !== 'string' || !command.trim() || depth > 4) return null
   if (/FACTORY_FOREMAN_ASK|--ask-ticket|\.factory-foreman\/(config|asks)/.test(command) || touchesPlugins(command)) return 'factory-foreman\'s approval tickets, its installed plugin and the person\'s own settings are not the agent\'s to touch.'
@@ -69,14 +69,14 @@ export function verdict(command, depth = 0) {
     if (sub === 'slice' && (next === 'merge' || (next === 'tests' && t.some((w) => /^--replace(=|$)/.test(w))))) return `factory-foreman slice ${next === 'merge' ? 'merge' : 'tests --replace'} is for a person in their own terminal.`
     if (name !== 'gh') continue
     const [ group, action, path ] = args(t.slice(1))
-    if (group === 'pr' && (action === 'review' || action === 'merge')) return `gh pr ${action} is for a person in their own terminal.`
     const opaque = nested.some((n) => !/^\s*cat\s+<<-?\s*['"]?\w+['"]?\s*\n/.test(n)); const hidden = (w) => /^(--body-file|--input|-F|--field)(=|$)|^-F./.test(w) || (opaque && w.includes('\uE000')) || /\$[A-Za-z_{]/.test(w) // text it can't see (a file, stdin, a variable, a command's output, not a heredoc) could hold a record
-    const comments = ((group === 'pr' || group === 'issue') && action === 'comment') || (group === 'api' && (/\bissues\/([^\s/]+\/)?comments\b/.test(t.join(' ')) && GH_WRITE(t) || (action === 'graphql' && /addComment/.test(t.join(' '))))); if (comments && (/factory-foreman:record/.test(command) || /factory-foreman:record/.test(t.join('')))) return 'Writing a factory-foreman record by hand is refused; records come from factory-foreman commands.'
+    const comments = ((group === 'pr' || group === 'issue') && action === 'comment') || (group === 'api' && (/\bissues\/([^\s/]+\/)?comments\b/.test(t.join(' ')) && GH_WRITE(t) || (action === 'graphql' && /addComment/.test(t.join(' '))))); if (comments && (/factory-foreman:record/.test(command) || /factory-foreman:record/.test(t.join('')))) return 'Writing a factory-foreman record by hand is refused; records come from factory-foreman commands.'; if (!gh) continue // elsewhere only records are refused (D76)
+    if (group === 'pr' && (action === 'review' || action === 'merge')) return `gh pr ${action} is for a person in their own terminal.`
     if (comments && t.some(hidden)) return `A comment through gh ${group} whose text comes from a file, a variable or a command's output is refused, since it could hold a factory-foreman record; pass the text inline.`
     const graphql = action === 'graphql' && t.some((w) => MUTATION.test(w) || /^(-[fF])?query=(@|.*\uE000)|^--input/.test(w))
     if (group === 'api' && (graphql || (/\bpulls\/[^\s/]+\/(reviews|merge)\b/.test(t.join(' ')) && GH_WRITE(t)))) return `Writing pull request reviews or merges through gh api (${path ?? action}) is for a person in their own terminal.`
   }
-  for (const text of nested) { const why = verdict(text, depth + 1); if (why) return why }
+  for (const text of nested) { const why = verdict(text, depth + 1, { gh }); if (why) return why }
   return null
 }
 // Claude Code and Codex block on exit 2 with the reason on stderr (Codex rejects unknown JSON
@@ -86,7 +86,7 @@ const deny = (why, copilot, code = copilot ? 0 : 2) => ({ code, stderr: code ===
 export function decide(payload, { harness } = {}) {
   let command = payload?.tool_input?.command ?? payload?.toolInput?.command; const args = payload?.toolArgs
   if (command === undefined && args !== undefined) { try { command = (typeof args === 'string' ? JSON.parse(args) : args)?.command } catch { command = args } }
-  if (editedPaths(payload)) return touchesOwnSettings(payload) ? deny('The person\'s own factory-foreman settings aren\'t yours to write; ask them.', COPILOT(payload)) : null; const reason = verdict(command); const chat = chatDecision(payload, command, reason, { lex, harness }) // the app asks the person
+  if (editedPaths(payload)) return touchesOwnSettings(payload) ? deny('The person\'s own factory-foreman settings aren\'t yours to write; ask them.', COPILOT(payload)) : null; const reason = verdict(command, 0, { gh: factoryRepo(payload?.cwd) }); const chat = chatDecision(payload, command, reason, { lex, harness }) // the app asks the person
   if (chat) return chat.pass ? null : chat.refuse ? deny(chat.refuse, false) : { code: 0, stdout: JSON.stringify(chat.ask ?? chat.respond) }; return reason ? deny(`${reason} Ask the person to run it.`, COPILOT(payload)) : null // pass: Codex's own rule asks
 }
 const UNREAD = 'The approve guard couldn\'t read this command, and it may approve or merge. Ask the person to run it.'

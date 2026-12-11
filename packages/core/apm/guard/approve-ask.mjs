@@ -17,7 +17,7 @@
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { NONCE, asksDir, quote, ranDirectly, withoutLoaders } from '../../src/approval/tickets.mjs'
 import { codexDecision } from './codex-ask.mjs'
@@ -133,4 +133,16 @@ export const touchesOwnSettings = (payload) => {
   if (!paths) return false
   const roots = [ userDir(), join(homedir(), '.factory-foreman'), ...(installed() ? [ PLUGIN_ROOT ] : []) ].flatMap((d) => [ d, real(d) ]).map((d) => fold(`${resolve(d)}/`))
   return paths.some((f) => { const full = resolve(String(payload?.cwd ?? homedir()), f.replace(/^~(?=\/)/, homedir())); return [ full, real(full) ].some((p) => roots.some((r) => fold(`${p}/`).startsWith(r))) })
+}
+
+// Whether the session works in a repo that uses factory-foreman: a factory-foreman.config.json in
+// its folder or a parent, up to the repo's root. The plugin is installed for the person, so its
+// rules on gh merges and reviews apply only there, never in their other projects. No folder in
+// the payload counts as one (it fails closed).
+export function factoryRepo(cwd) {
+  if (typeof cwd !== 'string' || !cwd) return true
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, 'factory-foreman.config.json'))) return true
+    if (existsSync(join(dir, '.git')) || dirname(dir) === dir) return false
+  }
 }
