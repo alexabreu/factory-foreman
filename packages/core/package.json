@@ -11,6 +11,7 @@
     "apm",
     "bin",
     "hooks",
+    "setup",
     ".claude-plugin",
     "factory-foreman.config.schema.json",
     "README.md"

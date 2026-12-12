@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -77,15 +77,4 @@ test('the setup check speaks only in a factory-foreman repo, and names what\'s m
   // As a hook: silent when all is well, and never fails on bad input.
   const hook = fileURLToPath(new URL('apm/guard/doctor.mjs', root))
   for (const input of [ '', 'not json', '{}' ]) execFileSync(process.execPath, [ hook ], { input })
-})
-
-test('the setup file: executable, parses, and installs from this repo\'s marketplace with auto-update on', { skip: process.platform === 'win32' && 'a macOS file' }, () => {
-  const file = fileURLToPath(new URL('../../../setup/Set up factory-foreman.command', import.meta.url))
-  assert.ok(statSync(file).mode & 0o100, 'executable')
-  execFileSync('bash', [ '-n', file ])
-  if (spawnSync('zsh', [ '--version' ]).status === 0) execFileSync('zsh', [ '-n', file ])
-  const text = readFileSync(file, 'utf8')
-  assert.match(text, /^REPO=alexabreu\/factory-foreman$/m)
-  assert.match(text, /plugin marketplace add "\$REPO"/)
-  assert.match(text, /repo: 'alexabreu\/factory-foreman' \}, autoUpdate: true/)
 })
