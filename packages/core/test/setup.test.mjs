@@ -19,8 +19,13 @@ test('the setup file: executable, parses, and hands this repo to the settings he
   if (spawnSync('zsh', [ '--version' ]).status === 0) execFileSync('zsh', [ '-n', file ])
   const text = readFileSync(file, 'utf8')
   assert.match(text, /^REPO=alexabreu\/factory-foreman$/m)
-  assert.match(text, /plugin marketplace add "\$REPO"/)
   assert.doesNotMatch(text, /marketplace remove/)
+  // Add, then always refresh; install, then always update; then the installed list decides.
+  const order = (...steps) => { let at = -1; for (const s of steps) { const i = text.indexOf(s, at + 1); assert.ok(i > at, `${s} comes after the step before it`); at = i } }
+  order('plugin marketplace add "$REPO"\n', 'plugin marketplace "$2" factory-foreman')
+  order('plugin install factory-foreman@factory-foreman\n', 'plugin update factory-foreman@factory-foreman\n', 'if installed "$claude"')
+  order('marketplace "$codex" upgrade', 'plugin add factory-foreman@factory-foreman || true', 'if installed "$codex"')
+  assert.match(text, /failed\+=\("removing the old global factory-foreman/)
   assert.match(text, /args=\(--repo "\$REPO"/)
 })
 

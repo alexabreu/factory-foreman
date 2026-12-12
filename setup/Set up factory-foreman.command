@@ -34,32 +34,42 @@ echo; echo
 
 failed=()
 
-# Adds the marketplace, or refreshes it when it's already there from this repo. Never removes it,
-# so a failed step leaves what was installed. A factory-foreman marketplace from elsewhere is left alone.
+# Adds the marketplace (an add that fails because it's there already is fine), then always refreshes
+# it. Never removes it, so a failed step leaves what was installed. A factory-foreman marketplace
+# from elsewhere is left alone.
 marketplace() { # <app> <its refresh command>
-  "$1" plugin marketplace add "$REPO" && return 0
-  if "$1" plugin marketplace list --json 2>/dev/null | grep -qF "$REPO"; then
-    echo "  It's already added; refreshing it."
-    "$1" plugin marketplace "$2" factory-foreman
-  else
+  "$1" plugin marketplace add "$REPO"
+  if ! "$1" plugin marketplace list --json 2>/dev/null | grep -qF "$REPO"; then
     echo "  A factory-foreman marketplace from somewhere else may be set up; it was left alone."
     return 1
   fi
+  "$1" plugin marketplace "$2" factory-foreman
+}
+
+# Whether the app lists factory-foreman@factory-foreman as installed (Claude Code lists only installed ones).
+installed() { # <app>
+  "$1" plugin list --json 2>/dev/null | node -e '
+    let t = ""; process.stdin.on("data", (c) => { t += c }).on("end", () => {
+      const seen = (v) => v && typeof v === "object" && (Array.isArray(v) ? v.some(seen)
+        : ((v.id ?? v.pluginId) === "factory-foreman@factory-foreman" && v.installed !== false) || Object.values(v).some(seen))
+      try { process.exit(seen(JSON.parse(t)) ? 0 : 1) } catch { process.exit(1) }
+    })'
 }
 
 if [[ -n "$claude" ]]; then
   echo "Claude Code…"
-  if marketplace "$claude" update && { "$claude" plugin install factory-foreman@factory-foreman || "$claude" plugin update factory-foreman@factory-foreman; }; then
-    echo "  done."
-  else
-    failed+=("Claude Code")
+  if marketplace "$claude" update; then
+    "$claude" plugin install factory-foreman@factory-foreman
+    "$claude" plugin update factory-foreman@factory-foreman
   fi
+  if installed "$claude"; then echo "  done."; else failed+=("Claude Code"); fi
   echo
 fi
 
 if [[ -n "$codex" ]]; then
   echo "Codex…"
-  if marketplace "$codex" upgrade && "$codex" plugin add factory-foreman@factory-foreman; then
+  marketplace "$codex" upgrade && { "$codex" plugin add factory-foreman@factory-foreman || true; }
+  if installed "$codex"; then
     rules=$(ls -d "$codexhome"/plugins/cache/factory-foreman/factory-foreman/*/codex/factory-foreman.rules 2>/dev/null | sort -V | tail -1)
     if [[ -f "$rules" ]] && mkdir -p "$codexhome/rules" && cp "$rules" "$codexhome/rules/factory-foreman.rules"; then
       echo "  done."
@@ -75,7 +85,8 @@ fi
 # The factory-foreman command on PATH: the plugin's own CLI, not an old global install.
 # Codex runs `factory-foreman …` by name, so this is what runs after you tap Approve there.
 if command -v pnpm >/dev/null && pnpm list -g --depth 0 2>/dev/null | grep -q '^factory-foreman '; then
-  pnpm remove -g factory-foreman >/dev/null 2>&1 && echo "  Removed the old global factory-foreman."
+  if pnpm remove -g factory-foreman >/dev/null 2>&1; then echo "  Removed the old global factory-foreman."
+  else failed+=("removing the old global factory-foreman (pnpm remove -g factory-foreman)"); fi
 fi
 launcher="$bindir/factory-foreman"
 if [[ ( -e "$launcher" || -L "$launcher" ) ]] && ! grep -qF "$MARK" "$launcher" 2>/dev/null; then
