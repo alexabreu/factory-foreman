@@ -52,7 +52,9 @@ function writeDraft(file, body) {
   writeFileSync(file, head + body.replace(/^---\n[\s\S]*?\n---\n/, ''))
 }
 
+// Briefs the reviewers (a no-op for a round already briefed) and saves their settled findings.
 async function settle(dev, step, reviewers = { 'test-verification-engineer': [] }) {
+  await dev.run('review', step)
   const file = join(dev.cwd, `${step}-findings.json`)
   writeFileSync(file, JSON.stringify({ reviewers }))
   const saved = await dev.run('review', 'save', step, '--findings', file)
@@ -195,9 +197,10 @@ test('review prints one brief per reviewer with the draft hash; checkpoint waits
   assert.equal(saved.length, 1)
   assert.match(saved[0], /^shape-[0-9a-f]{64}\.json$/)
 
-  // An edit after saving needs a new review save.
+  // An edit after saving goes back to the reviewers.
   writeDraft(ana.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing between devices, for now.'))
-  assert.match((await ana.run('checkpoint', 'shape')).err, /hasn't been reviewed as it is now/)
+  assert.match((await ana.run('checkpoint', 'shape')).err, /changed since round 1 was briefed/)
+  await ana.run('review', 'shape')
   await settle(ana, 'shape')
   const posted = await ana.run('checkpoint', 'shape', '--json')
   assert.equal(posted.code, 0, posted.err)
@@ -957,7 +960,7 @@ test('inside Codex, wireframes checks the pages, then refuses with the command f
   }
 })
 
-test('review rounds: round 2 re-briefs only the reviewers whose findings changed the draft, and there is no third', async () => {
+test('review rounds: round 2 re-briefs every reviewer on what changed, and there is no third', async () => {
   const world = fakeGitHub({ permissions: { ana: 'write' } })
   world.addIssue(7, '')
   const ana = developer(world, 'ana', { config: { reviewers: { shape: [ 'test-verification-engineer', 'product-engineer' ], design: [] } } })
@@ -970,50 +973,63 @@ test('review rounds: round 2 re-briefs only the reviewers whose findings changed
   writeDraft(ana.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing between devices, for now.'))
   await settle(ana, 'shape', { 'test-verification-engineer': [ { id: 'T1', text: 'Out of scope is vague', settlement: 'changed' } ], 'product-engineer': [ { id: 'P1', text: 'Fine', settlement: 'accepted' } ] })
   const r2 = JSON.parse((await ana.run('review', 'shape', '--json')).out)
-  assert.deepEqual([ r2.round, r2.briefs.map((b) => b.reviewer) ], [ 2, [ 'test-verification-engineer' ] ])
+  assert.deepEqual([ r2.round, r2.briefs.map((b) => b.reviewer) ], [ 2, [ 'test-verification-engineer', 'product-engineer' ] ])
+  for (const b of r2.briefs) assert.match(b.brief, /^Round 2 of the review\. Re-review only what changed since round 1/)
+  assert.match(r2.briefs[1].brief, /Your round 1 findings and how they were settled: \[\{"id":"P1"/)
   assert.match(r2.briefs[0].brief, /^Round 2 of the review\. Re-review only what changed since round 1/)
   // A line that grows into a longer one is still shown as changed.
   assert.match(r2.briefs[0].brief, /Lines removed:\n- Syncing between devices\.\n\nLines added:\n\+ Syncing between devices, for now\./)
   assert.match(r2.briefs[0].brief, /Your round 1 findings and how they were settled: \[\{"id":"T1"/)
   // The same round again keeps its briefs, findings included.
   assert.equal(JSON.parse((await ana.run('review', 'shape', '--json')).out).briefs[0].brief, r2.briefs[0].brief)
-  assert.match((await ana.run('review', 'shape')).out, /round 2 of 2: only test-verification-engineer[\s\S]*This is the last round/)
-  // Round 2's save needs the re-briefed reviewer; the others carry over.
+  assert.match((await ana.run('review', 'shape')).out, /round 2 of 2: on what changed since round 1\.[\s\S]*This is the last round/)
+  // Round 2's save needs every re-briefed reviewer.
   const file = join(ana.cwd, 'r2.json')
-  writeFileSync(file, JSON.stringify({ reviewers: {} }))
-  assert.match((await ana.run('review', 'save', 'shape', '--findings', file)).err, /test-verification-engineer is missing/)
   writeFileSync(file, JSON.stringify({ reviewers: { 'test-verification-engineer': [] } }))
+  assert.match((await ana.run('review', 'save', 'shape', '--findings', file)).err, /product-engineer is missing/)
+  writeFileSync(file, JSON.stringify({ reviewers: { 'test-verification-engineer': [], 'product-engineer': [ { id: 'P2', text: 'Still fine', settlement: 'accepted' } ] } }))
   assert.equal((await ana.run('review', 'save', 'shape', '--findings', file)).code, 0)
   const reviewsDir = join(ana.dir(), 'reviews')
   const saved = readdirSync(reviewsDir).filter((f) => !f.endsWith('-rounds.json')).map((f) => JSON.parse(readFileSync(join(reviewsDir, f), 'utf8'))).find((r) => r.round === 2)
-  assert.deepEqual(saved.reviewers['product-engineer'], [ { id: 'P1', text: 'Fine', settlement: 'accepted' } ])
+  assert.deepEqual(saved.reviewers['product-engineer'], [ { id: 'P2', text: 'Still fine', settlement: 'accepted' } ])
   // A third round is refused; saving the person's settlement of a further edit isn't.
   writeDraft(ana.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing between devices, not now.'))
   assert.match((await ana.run('review', 'shape')).err, /has had its 2 review rounds since version 0\. What's left is the person's to settle[\s\S]*There's no third round/)
-  // After the cap, everyone's last findings carry over, the re-briefed reviewer's from round 2.
+  // After the cap, everyone's round 2 findings carry over.
   writeFileSync(file, JSON.stringify({ reviewers: {} }))
   assert.equal((await ana.run('review', 'save', 'shape', '--findings', file)).code, 0)
   assert.equal((await ana.run('checkpoint', 'shape')).code, 0)
 })
 
-test('review rounds: a reviewer new since round 1 gets a full brief; nothing changed means no round 2 and everything carries over', async () => {
+test('review rounds: a changed draft always goes back to the reviewers; draft --reset starts the rounds over; a new reviewer gets a full brief', async () => {
   const world = fakeGitHub({ permissions: { ana: 'write' } })
   world.addIssue(7, '')
-  const reviewers = { shape: [ 'test-verification-engineer' ], design: [] }
+  const reviewers = { shape: [ 'test-verification-engineer', 'product-engineer' ], design: [] }
   const ana = developer(world, 'ana', { config: { reviewers } })
   await ana.run('draft', 'shape')
   writeDraft(ana.draft('shape'), SHAPE)
   await ana.run('review', 'shape')
-  writeDraft(ana.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing.'))
-  await settle(ana, 'shape', { 'test-verification-engineer': [ { id: 'T9', text: 'x', settlement: 'accepted' } ] })
-  // Nothing changed because of a finding: no round 2, and the save needs no findings.
+  await settle(ana, 'shape', { 'test-verification-engineer': [ { id: 'T9', text: 'x', settlement: 'accepted' } ], 'product-engineer': [] })
+  // No finding changed the draft, but its text did: round 2 briefs every reviewer on the diff.
   writeDraft(ana.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing, later.'))
-  assert.match((await ana.run('review', 'shape')).out, /No reviewer's finding changed the Shape draft in round 1, so there's nothing to re-review/)
-  // Running it again says the same, not "no reviewers are configured".
-  assert.match((await ana.run('review', 'shape')).out, /nothing to re-review/)
+  assert.match((await ana.run('checkpoint', 'shape')).err, /changed since round 1 was briefed/)
+  const edited = JSON.parse((await ana.run('review', 'shape', '--json')).out)
+  assert.deepEqual([ edited.round, edited.briefs.map((b) => b.reviewer) ], [ 2, [ 'test-verification-engineer', 'product-engineer' ] ])
+  for (const b of edited.briefs) assert.match(b.brief, /^Round 2 of the review[\s\S]*Lines removed:\n- Syncing between devices\.\n\nLines added:\n\+ Syncing, later\./)
+  assert.match((await ana.run('review', 'shape')).out, /round 2 of 2: on what changed since round 1/)
   const empty = join(ana.cwd, 'empty.json')
   writeFileSync(empty, JSON.stringify({ reviewers: {} }))
-  assert.equal((await ana.run('review', 'save', 'shape', '--findings', empty)).code, 0)
+  assert.match((await ana.run('review', 'save', 'shape', '--findings', empty)).err, /test-verification-engineer is missing/)
+  await settle(ana, 'shape', { 'test-verification-engineer': [], 'product-engineer': [] })
+  // --reset starts over: round 1, every reviewer, the full draft, and the cap restarts.
+  await ana.run('draft', 'shape', '--reset')
+  writeDraft(ana.draft('shape'), SHAPE)
+  const r1 = JSON.parse((await ana.run('review', 'shape', '--json')).out)
+  assert.deepEqual([ r1.round, r1.briefs.map((b) => b.reviewer) ], [ 1, [ 'test-verification-engineer', 'product-engineer' ] ])
+  for (const b of r1.briefs) assert.doesNotMatch(b.brief, /Round \d of the review/)
+  await settle(ana, 'shape', { 'test-verification-engineer': [], 'product-engineer': [] })
+  writeDraft(ana.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing.'))
+  assert.equal(JSON.parse((await ana.run('review', 'shape', '--json')).out).round, 2)
   // A reviewer added since round 1 is briefed in full in the next round.
   const bob = developer(world, 'ana', { config: { reviewers: { shape: [ 'test-verification-engineer' ], design: [] } } })
   await bob.run('draft', 'shape', '--reset')
@@ -1028,6 +1044,53 @@ test('review rounds: a reviewer new since round 1 gets a full brief; nothing cha
   // Printed again, the new reviewer's brief is still the full one.
   const again = JSON.parse((await main([ 'review', 'shape', '--json' ], () => ({ ...bob.ctx(), config: () => ({ ...structuredClone(DEFAULTS), ...REVIEWED, reviewers: { shape: [ 'test-verification-engineer', 'product-engineer' ], design: [] } }) }))).out)
   assert.deepEqual(again.briefs.map((b) => b.brief), r2.briefs.map((b) => b.brief))
+})
+
+test('review rounds: an edit between review and save goes back to the reviewers before checkpoint; a round that briefed no one is not a round', async () => {
+  const world = fakeGitHub({ permissions: { ana: 'write' } })
+  world.addIssue(7, '')
+  const both = { 'test-verification-engineer': [], 'product-engineer': [] }
+  const ana = developer(world, 'ana', { config: { reviewers: { shape: Object.keys(both), design: [] } } })
+  await ana.run('draft', 'shape')
+  // An older rounds file may hold a round recorded with no reviewers.
+  const roundsFile = join(ana.dir(), 'reviews', 'shape-rounds.json')
+  mkdirSync(join(ana.dir(), 'reviews'), { recursive: true })
+  writeFileSync(roundsFile, JSON.stringify({ 0: [ { k: 1, hash: 'x', body: '', reviewers: [], at: '2026-12-01T00:00:00.000Z' } ] }))
+  writeDraft(ana.draft('shape'), SHAPE)
+  const r1 = JSON.parse((await ana.run('review', 'shape', '--json')).out)
+  assert.deepEqual([ r1.round, r1.briefs.length ], [ 1, 2 ])
+  // Drafting another file leaves the step's rounds alone.
+  await ana.run('draft', 'shape', '--draft', join(ana.cwd, 'other.md'))
+  assert.ok(existsSync(roundsFile))
+  // Rewritten after round 1 was briefed, then saved: checkpoint sends it to round 2.
+  writeDraft(ana.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing, later.'))
+  await settle(ana, 'shape', both)
+  assert.match((await ana.run('checkpoint', 'shape')).err, /The shape draft changed since round 1 was briefed\. Run factory-foreman review shape for round 2/)
+  assert.equal(JSON.parse((await ana.run('review', 'shape', '--json')).out).round, 2)
+  await settle(ana, 'shape', both)
+  assert.equal((await ana.run('checkpoint', 'shape')).code, 0)
+})
+
+test('review rounds: a review is saved only after review briefed the draft, also after draft --reset', async () => {
+  const world = fakeGitHub({ permissions: { ana: 'write' } })
+  world.addIssue(7, '')
+  const ana = developer(world, 'ana', { config: { reviewers: { shape: [ 'test-verification-engineer' ], design: [] } } })
+  const file = join(ana.cwd, 'findings.json')
+  writeFileSync(file, JSON.stringify({ reviewers: { 'test-verification-engineer': [] } }))
+  const unbriefed = /The shape draft hasn't been briefed to its reviewers yet\. Run factory-foreman review shape first/
+  await ana.run('draft', 'shape')
+  writeDraft(ana.draft('shape'), SHAPE)
+  assert.match((await ana.run('review', 'save', 'shape', '--findings', file)).err, unbriefed)
+  assert.match((await ana.run('checkpoint', 'shape')).err, unbriefed)
+  await ana.run('review', 'shape')
+  assert.equal((await ana.run('review', 'save', 'shape', '--findings', file)).code, 0)
+  // --reset clears the rounds: a review saved for that text before doesn't count.
+  await ana.run('draft', 'shape', '--reset')
+  writeDraft(ana.draft('shape'), SHAPE)
+  assert.match((await ana.run('checkpoint', 'shape')).err, unbriefed)
+  writeDraft(ana.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing.'))
+  assert.match((await ana.run('review', 'save', 'shape', '--findings', file)).err, unbriefed)
+  assert.match((await ana.run('checkpoint', 'shape')).err, unbriefed)
 })
 
 test('capture: an agent-only stretch makes no model call; with no person in the session, notes are left for the person', async () => {

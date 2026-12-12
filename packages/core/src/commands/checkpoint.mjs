@@ -5,6 +5,7 @@ import { writeDecisions } from '../issue/decisions.mjs'
 import { addChangelogLine, inert, setSection, updateBody, withDecisionsLine } from '../issue/sections.mjs'
 import { statusLine } from '../issue/status.mjs'
 import { postedBody, readDraftFile, requireReview, reviewersFor } from '../review/briefs.mjs'
+import { maxRounds } from '../review/rounds.mjs'
 import { checkStructure, parseDraft, structuralBlocks, withoutChanges } from '../steps/structure.mjs'
 import { changedItems, changesBlock } from '../steps/changes.mjs'
 import { affectedSlices } from '../slices/plan.mjs'
@@ -124,7 +125,7 @@ async function post(ctx, { step, file: given, amend: amending }) {
   }
 
   // The reviewers must have reviewed this exact text, and every finding be settled.
-  const review = requireReview(ctx.stateDir(), { step, draft, reviewers: reviewersFor(step, config, { draft, shape }) })
+  const review = requireReview(ctx.stateDir(), { step, draft, reviewers: reviewersFor(step, config, { draft, shape }), maxRounds: maxRounds(config) })
   // The latest version may already hold this text without a record: a
   // checkpoint that failed after posting, or someone pasting it in. Then the
   // record is all that's missing, and the artifact isn't written again.
