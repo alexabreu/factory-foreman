@@ -395,11 +395,13 @@ and `slice iterate` commit and push. Codex's workspace-write sandbox makes
 writable root; `slice iterate` also runs the AC tests in a browser and refuses
 inside Codex with the command for the person to run.
 
-**Frozen tests are final.** `slice tests --save` checks each test fails at base
+**Frozen tests are final once the build is pushed.** `slice tests --save` checks each test fails at base
 for the right reason before freezing, but a frozen test that turns out wrong
-(it can't pass however the slice is built) has no command to unfreeze it yet:
-the person closes the slice's pull request and deletes its branch, and the
-slice is opened again.
+(it can't pass however the slice is built) is replaced with `slice tests
+--replace <n> --save`, before any build commit is pushed, on the person's
+Allow; the new tests go through the same base check. After that, the person
+closes the slice's pull request and deletes its branch, and the slice is
+opened again.
 
 **Show scripts need the preview URL free.** `slice iterate` starts
 `preview.start` and refuses if something already answers at `preview.url`.
