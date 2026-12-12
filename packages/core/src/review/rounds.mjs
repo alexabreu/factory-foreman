@@ -1,9 +1,8 @@
 // Review rounds: a draft gets at most review.maxRounds rounds (default 2); a
 // fresh draft (draft, or draft --reset) starts them over. Round 1 briefs every
 // reviewer. A draft changed since the last round always goes back for the next:
-// round 2 re-reviews only what changed, by the reviewers whose findings caused
-// those changes (and any reviewer new since round 1), or by every reviewer when
-// no finding changed it. After the last round,
+// round 2 briefs every reviewer on what changed (a reviewer new since round 1
+// in full). After the last round,
 // anything left is the person's to settle (accepted, or overruled with their
 // reason) or an open question; there is no third round. Rounds are kept per
 // base version in the issue's state folder:
@@ -48,9 +47,6 @@ export function markSaved(dir, step, base, hash) {
   rounds.at(-1).saved = hash
   writeAll(dir, step, all)
 }
-
-// Reviewers whose settled findings changed the draft.
-export const changedBy = (saved) => Object.entries(saved?.reviewers ?? {}).filter(([ , list ]) => (list ?? []).some((f) => f.settlement === 'changed')).map(([ name ]) => name)
 
 // The lines one text has and the other doesn't, whole lines only.
 export function lineDiff(before, after, cap = 80) {

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { Refusal } from '../errors.mjs'
 import { SECOND_OPINION, reviewFile, brief, secondOpinionCommand, visualReviewers, checkSettlements, draftHash, parseFindings, readDraftFile, reviewersFor, saveReview } from '../review/briefs.mjs'
-import { changedBy, lineDiff, markSaved, readRounds, recordRound } from '../review/rounds.mjs'
+import { lineDiff, markSaved, readRounds, recordRound } from '../review/rounds.mjs'
 import { inCodexSandbox } from '../state/local.mjs'
 import { parseDraft } from '../steps/structure.mjs'
 import { approvedBody, loadIssue, requireStep, title } from './common.mjs'
@@ -52,14 +52,12 @@ async function nextRound(ctx, { step, draft, digest, reviewers }) {
   }
   const saved = readSaved(dir, step, last.saved)
   if (!saved) throw new Refusal(`Save round ${rounds.length}'s settled findings before the next round: factory-foreman review save ${step} --findings <file>.`)
-  // Who reviews again: those whose findings changed the draft, and anyone new
-  // since; when no finding changed it, everyone, so no edit goes unreviewed.
+  // Every reviewer reviews again, so no edit goes unreviewed: on what changed,
+  // or in full for a reviewer new since.
   const fresh = reviewers.filter((r) => !(r in (saved.reviewers ?? {})))
-  const named = [ ...new Set([ ...changedBy(saved), ...fresh ]) ].filter((r) => reviewers.includes(r))
-  const again = named.length ? named : reviewers
   const k = rounds.length + 1
   const brief = preface(last.body, draft, k, saved)
-  return { ...plain, k, reviewers: again, preface: (r) => (fresh.includes(r) ? '' : brief(r)), record: record(k) }
+  return { ...plain, k, reviewers, preface: (r) => (fresh.includes(r) ? '' : brief(r)), record: record(k) }
 }
 
 // A later round's brief: what changed since the round before, and how the
@@ -98,12 +96,12 @@ export async function review(ctx, args) {
   round.record(reviewers)
 
   if (!flags.headless) {
-    const lines = [ `Review of the ${title(step)} draft for #${n} (draft hash ${digest}), round ${round.k} of ${round.max}${round.k > 1 ? `: ${reviewers.length < all.length ? 'only ' : ''}${reviewers.join(', ')}, on what changed since round ${round.k - 1}` : ''}.` ]
+    const lines = [ `Review of the ${title(step)} draft for #${n} (draft hash ${digest}), round ${round.k} of ${round.max}${round.k > 1 ? `: on what changed since round ${round.k - 1}` : ''}.` ]
     if (!briefs.length) lines.push(`No reviewers are configured for ${step}; checkpoint needs no review.`)
     for (const b of briefs) {
       lines.push('', `=== ${b.reviewer}${b.command ? ` (pipe this brief into: ${b.command.join(' ')})` : ` (run as a subagent: the ${b.reviewer} agent)`} ===`, b.brief)
     }
-    if (briefs.length) lines.push('', `Settle every finding (accepted, changed or overruled with a reason), then: factory-foreman review save ${step} --findings <file>${round.k > 1 ? ` (with findings for ${reviewers.join(', ')}; the others' round-${round.k - 1} findings carry over)` : ''}.${round.k >= round.max ? ` This is the last round: what's left after it is the person's to settle, not another review.` : ''}`)
+    if (briefs.length) lines.push('', `Settle every finding (accepted, changed or overruled with a reason), then: factory-foreman review save ${step} --findings <file>.${round.k >= round.max ? ` This is the last round: what's left after it is the person's to settle, not another review.` : ''}`)
     return { out: lines.join('\n'), json: { step, issue: n, hash: digest, round: round.k, maxRounds: round.max, briefs } }
   }
 
@@ -127,7 +125,7 @@ export async function review(ctx, args) {
       failures[b.reviewer] = error.message
     }
   }
-  const lines = [ `Headless review of the ${title(step)} draft for #${n} (draft hash ${digest}), round ${round.k} of ${round.max}${round.k > 1 ? `: only ${reviewers.join(', ')}` : ''}.` ]
+  const lines = [ `Headless review of the ${title(step)} draft for #${n} (draft hash ${digest}), round ${round.k} of ${round.max}.` ]
   for (const [ reviewer, list ] of Object.entries(findings)) {
     lines.push('', `${reviewer}: ${list.length ? `${list.length} finding(s)` : 'no findings'}`)
     for (const f of list) lines.push(`- [${f.severity}] ${f.id}: ${f.text}${f.where ? ` (${f.where})` : ''}`)
