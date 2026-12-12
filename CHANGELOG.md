@@ -10,6 +10,8 @@ What changed for you in each version, newest first. Decision ids (D76) point to 
   a file the slice doesn't add. The gate also refuses when `git grep` fails, instead of treating the id as new.
 - An amended Shape or Design version opens with "Changed since vN, because …": what was added, changed and
   removed since the approved version, the reason, and the slices it touches. The Allow prompt shows the reason.
+- A Shape or Design draft that changes after its review goes back to every reviewer, on what changed, until the
+  round cap (D78). A review can't be saved or checkpointed before `review` has briefed the draft.
 - A double-click setup file installs the plugin in Claude Code and Codex, and turns on Claude Code's auto-update
   for it (D79). To update in Codex, run it again.
 
