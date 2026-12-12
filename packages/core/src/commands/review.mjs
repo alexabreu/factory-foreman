@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { Refusal } from '../errors.mjs'
-import { SECOND_OPINION, reviewFile, brief, secondOpinionCommand, visualReviewers, checkSettlements, draftHash, parseFindings, readDraftFile, reviewersFor, saveReview } from '../review/briefs.mjs'
+import { SECOND_OPINION, requireRound, reviewFile, brief, secondOpinionCommand, visualReviewers, checkSettlements, draftHash, parseFindings, readDraftFile, reviewersFor, saveReview } from '../review/briefs.mjs'
 import { lineDiff, markSaved, maxRounds, readRounds, recordRound } from '../review/rounds.mjs'
 import { inCodexSandbox } from '../state/local.mjs'
 import { parseDraft } from '../steps/structure.mjs'
@@ -148,7 +148,7 @@ async function save(ctx, { positionals, flags }) {
     throw new Refusal(`Can't read ${flags.findings} as JSON: ${error.message}`)
   }
   // A reviewer who answered an earlier save of this round keeps those findings.
-  const rounds = readRounds(ctx.stateDir(), step, draft.meta.base)
+  const rounds = reviewers.length ? requireRound(ctx.stateDir(), { step, draft }) : []
   const roundNo = Math.max(1, rounds.length)
   if (roundNo > 1 && findings?.reviewers && typeof findings.reviewers === 'object' && !Array.isArray(findings.reviewers)) {
     const thisRound = readSaved(ctx.stateDir(), step, rounds.at(-1).saved)

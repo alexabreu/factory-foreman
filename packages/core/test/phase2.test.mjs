@@ -52,7 +52,9 @@ function writeDraft(file, body) {
   writeFileSync(file, head + body.replace(/^---\n[\s\S]*?\n---\n/, ''))
 }
 
+// Briefs the reviewers (a no-op for a round already briefed) and saves their settled findings.
 async function settle(dev, step, reviewers = { 'test-verification-engineer': [] }) {
+  await dev.run('review', step)
   const file = join(dev.cwd, `${step}-findings.json`)
   writeFileSync(file, JSON.stringify({ reviewers }))
   const saved = await dev.run('review', 'save', step, '--findings', file)
@@ -1067,6 +1069,28 @@ test('review rounds: an edit between review and save goes back to the reviewers 
   assert.equal(JSON.parse((await ana.run('review', 'shape', '--json')).out).round, 2)
   await settle(ana, 'shape', both)
   assert.equal((await ana.run('checkpoint', 'shape')).code, 0)
+})
+
+test('review rounds: a review is saved only after review briefed the draft, also after draft --reset', async () => {
+  const world = fakeGitHub({ permissions: { ana: 'write' } })
+  world.addIssue(7, '')
+  const ana = developer(world, 'ana', { config: { reviewers: { shape: [ 'test-verification-engineer' ], design: [] } } })
+  const file = join(ana.cwd, 'findings.json')
+  writeFileSync(file, JSON.stringify({ reviewers: { 'test-verification-engineer': [] } }))
+  const unbriefed = /The shape draft hasn't been briefed to its reviewers yet\. Run factory-foreman review shape first/
+  await ana.run('draft', 'shape')
+  writeDraft(ana.draft('shape'), SHAPE)
+  assert.match((await ana.run('review', 'save', 'shape', '--findings', file)).err, unbriefed)
+  assert.match((await ana.run('checkpoint', 'shape')).err, unbriefed)
+  await ana.run('review', 'shape')
+  assert.equal((await ana.run('review', 'save', 'shape', '--findings', file)).code, 0)
+  // --reset clears the rounds: a review saved for that text before doesn't count.
+  await ana.run('draft', 'shape', '--reset')
+  writeDraft(ana.draft('shape'), SHAPE)
+  assert.match((await ana.run('checkpoint', 'shape')).err, unbriefed)
+  writeDraft(ana.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing.'))
+  assert.match((await ana.run('review', 'save', 'shape', '--findings', file)).err, unbriefed)
+  assert.match((await ana.run('checkpoint', 'shape')).err, unbriefed)
 })
 
 test('capture: an agent-only stretch makes no model call; with no person in the session, notes are left for the person', async () => {

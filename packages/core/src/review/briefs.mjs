@@ -124,13 +124,20 @@ export function saveReview(stateDir, { step, draft, reviewers, findings, at, rou
   return { file, digest }
 }
 
+// The draft's review rounds; a review is saved or checkpointed only after one was briefed.
+export function requireRound(stateDir, { step, draft }) {
+  const rounds = readRounds(stateDir, step, draft.meta.base)
+  if (!rounds.length) throw new Refusal(`The ${step} draft hasn't been briefed to its reviewers yet. Run factory-foreman review ${step} first, settle every finding, then save: factory-foreman review save ${step} --findings <file>.`)
+  return rounds
+}
+
 // The saved review for the draft as it is now, or a refusal saying what to do.
 export function requireReview(stateDir, { step, draft, reviewers, maxRounds }) {
   if (!reviewers.length) return null
   const digest = draftHash(draft)
   // A draft changed since its latest round was briefed goes back to the reviewers, until the cap.
-  const rounds = readRounds(stateDir, step, draft.meta.base)
-  if (rounds.length && rounds.at(-1).hash !== digest && rounds.length < maxRounds) {
+  const rounds = requireRound(stateDir, { step, draft })
+  if ( rounds.at(-1).hash !== digest && rounds.length < maxRounds) {
     throw new Refusal(`The ${step} draft changed since round ${rounds.length} was briefed. Run factory-foreman review ${step} for round ${rounds.length + 1}, settle its findings, and save them: factory-foreman review save ${step} --findings <file>.`, { round: rounds.length, hash: digest })
   }
   const file = reviewFile(stateDir, step, digest)
