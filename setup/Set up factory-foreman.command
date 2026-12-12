@@ -6,6 +6,7 @@
 source ~/.zshrc >/dev/null 2>&1
 REPO=alexabreu/factory-foreman
 MARK='# factory-foreman launcher, written by "Set up factory-foreman"'
+here=${0:A:h} # this file's folder (inside a function, $0 is the function's name)
 finish() { echo; echo "$1"; echo; read -k1 "?Press any key to close this window."; exit 0; }
 
 command -v node >/dev/null || finish "Node isn't installed or isn't on your PATH, so nothing changed. Install Node 22.18 or later and run this again."
@@ -46,13 +47,18 @@ marketplace() { # <app> <its refresh command>
   "$1" plugin marketplace "$2" factory-foreman || { echo "  Refreshing the marketplace failed; the message above says why."; return 1; }
 }
 
+# The setup helper: it ships with the plugin; a checkout of the repo has it beside this file.
+helper_path() {
+  local h="$here/../packages/core/setup/settings.mjs"
+  [[ -f "$h" ]] || h=$(ls -d "$claudehome"/plugins/cache/factory-foreman/factory-foreman/*/setup/settings.mjs "$codexhome"/plugins/cache/factory-foreman/factory-foreman/*/setup/settings.mjs 2>/dev/null | sort -V | tail -1)
+  echo "$h"
+}
+
 # Whether Claude Code has the plugin installed: `claude plugin list` lists installed plugins only
-# (its --help: "List installed plugins").
+# (its --help: "List installed plugins"). The helper reads its JSON, whatever its shape.
 claude_installed() {
-  "$claude" plugin list --json 2>/dev/null | node -e '
-    let t = ""; process.stdin.on("data", (c) => { t += c }).on("end", () => {
-      try { process.exit(JSON.parse(t).some((p) => p.id === "factory-foreman@factory-foreman") ? 0 : 1) } catch { process.exit(1) }
-    })'
+  local h=$(helper_path)
+  [[ -f "$h" ]] && "$claude" plugin list --json 2>/dev/null | node "$h" --lists-plugin
 }
 
 if [[ -n "$claude" ]]; then
@@ -70,10 +76,12 @@ if [[ -n "$codex" ]]; then
   echo "Codex…"
   if ! marketplace "$codex" upgrade; then
     failed+=("Codex")
-  elif ! "$codex" plugin add factory-foreman@factory-foreman; then
+  elif ! out=$("$codex" plugin add factory-foreman@factory-foreman 2>&1) && ! grep -qi already <<<"$out"; then
+    echo "$out"
     echo "  codex plugin add factory-foreman@factory-foreman failed; its message is above."
     failed+=("Codex")
   else
+    [[ -n "$out" ]] && echo "$out"
     rules=$(ls -d "$codexhome"/plugins/cache/factory-foreman/factory-foreman/*/codex/factory-foreman.rules 2>/dev/null | sort -V | tail -1)
     if [[ -f "$rules" ]] && mkdir -p "$codexhome/rules" && cp "$rules" "$codexhome/rules/factory-foreman.rules"; then
       echo "  done."
@@ -114,9 +122,7 @@ else
 fi
 
 # Claude Code's auto-update, and taking back the old relayed card approvals (retired by D67).
-# The helper ships with the plugin; a checkout of the repo has it beside this file.
-helper="${0:A:h}/../packages/core/setup/settings.mjs"
-[[ -f "$helper" ]] || helper=$(ls -d "$claudehome"/plugins/cache/factory-foreman/factory-foreman/*/setup/settings.mjs "$codexhome"/plugins/cache/factory-foreman/factory-foreman/*/setup/settings.mjs 2>/dev/null | sort -V | tail -1)
+helper=$(helper_path)
 args=(--repo "$REPO" --foreman "$HOME/.factory-foreman/config.json")
 [[ -n "$claude" ]] && args+=(--claude "$claudehome/settings.json")
 if [[ ! -f "$helper" ]]; then

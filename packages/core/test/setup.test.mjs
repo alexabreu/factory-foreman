@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { main } from '../setup/settings.mjs'
+import { listsPlugin, main } from '../setup/settings.mjs'
 
 const REPO = 'alexabreu/factory-foreman'
 const helper = fileURLToPath(new URL('../setup/settings.mjs', import.meta.url))
@@ -24,7 +24,8 @@ test('the setup file: executable, parses, and hands this repo to the settings he
   const order = (...steps) => { let at = -1; for (const s of steps) { const i = text.indexOf(s, at + 1); assert.ok(i > at, `${s} comes after the step before it`); at = i } }
   order('plugin marketplace add "$REPO"\n', 'plugin marketplace "$2" factory-foreman || { echo')
   order('marketplace "$claude" update && {', 'plugin install factory-foreman@factory-foreman;', 'plugin update factory-foreman@factory-foreman; } && claude_installed')
-  order('if ! marketplace "$codex" upgrade; then\n    failed+=("Codex")', 'elif ! "$codex" plugin add factory-foreman@factory-foreman; then', 'failed+=("Codex")')
+  order('if ! marketplace "$codex" upgrade; then\n    failed+=("Codex")', 'elif ! out=$("$codex" plugin add factory-foreman@factory-foreman 2>&1) && ! grep -qi already <<<"$out"; then\n    echo "$out"', 'failed+=("Codex")')
+  assert.match(text, /plugin list --json 2>\/dev\/null \| node "\$h" --lists-plugin/)
   assert.doesNotMatch(text, /"\$codex" plugin list/)
   assert.match(text, /failed\+=\("removing the old global factory-foreman/)
   assert.match(text, /args=\(--repo "\$REPO"/)
@@ -85,4 +86,17 @@ test('the relay setting goes from factory-foreman\'s config; without --claude, C
   assert.deepEqual(read(config), { keep: 1 })
   assert.equal(existsSync(join(dir, 'settings.json')), false)
   assert.equal(spawnSync(process.execPath, [ helper ], { encoding: 'utf8' }).status, 1)
+})
+
+test('the plugin list names factory-foreman in any JSON shape; output that doesn\'t parse names nothing', () => {
+  assert.equal(listsPlugin('[{"id":"factory-foreman@factory-foreman","enabled":true}]'), true)
+  assert.equal(listsPlugin('{"plugins":{"installed":[{"name":"factory-foreman"}]}}'), true)
+  assert.equal(listsPlugin('[{"id":"other@market","dependsOn":{"id":"factory-foreman-x"}}]'), true)
+  assert.equal(listsPlugin('[{"id":"other@market","note":"factory-foreman"}]'), false)
+  assert.equal(listsPlugin('[]'), false)
+  assert.equal(listsPlugin('null'), false)
+  assert.equal(listsPlugin('not json'), false)
+  assert.equal(listsPlugin(''), false)
+  const exit = (input) => spawnSync(process.execPath, [ helper, '--lists-plugin' ], { input, encoding: 'utf8' }).status
+  assert.deepEqual([ exit('[{"id":"factory-foreman@factory-foreman"}]'), exit('[]'), exit('{oops') ], [ 0, 1, 1 ])
 })

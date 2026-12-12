@@ -4,6 +4,7 @@
 // written when something changed. Zero deps: it runs before anything is installed.
 //
 //   node settings.mjs --repo <owner/repo> [--claude <settings.json>] [--foreman <config.json>]
+//   <plugin list --json> | node settings.mjs --lists-plugin
 //
 // Prints what it did, one line each. Exits 1 if a file couldn't be read, parsed or written.
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -66,6 +67,17 @@ export function editFile(file, changes, log = console.log) {
   return true
 }
 
+// Whether an app's plugin list (its JSON output, any shape) names factory-foreman: a string id or
+// name, anywhere in it, that starts with "factory-foreman". Output that doesn't parse names nothing.
+export function listsPlugin(text) {
+  let data
+  try { data = JSON.parse(text) } catch { return false }
+  const names = (v) => v !== null && typeof v === 'object' && (Array.isArray(v)
+    ? v.some(names)
+    : [ v.id, v.name ].some((s) => typeof s === 'string' && s.startsWith('factory-foreman')) || Object.values(v).some(names))
+  return names(data)
+}
+
 export function main(argv, log = console.log) {
   const flag = (name) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined }
   const repo = flag('repo')
@@ -81,6 +93,10 @@ export function main(argv, log = console.log) {
 }
 
 const direct = import.meta.main ?? (() => { try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url) } catch { return false } })()
-if (direct) {
+if (direct && process.argv[2] === '--lists-plugin') {
+  // The plugin list's JSON on stdin; exits 0 when it names factory-foreman.
+  let text = ''
+  process.stdin.setEncoding('utf8').on('data', (c) => { text += c }).on('end', () => { process.exitCode = listsPlugin(text) ? 0 : 1 })
+} else if (direct) {
   try { process.exitCode = main(process.argv.slice(2)) ? 0 : 1 } catch (error) { console.log(`  ${error.message}`); process.exitCode = 1 }
 }
