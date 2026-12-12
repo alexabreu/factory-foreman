@@ -20,11 +20,12 @@ test('the setup file: executable, parses, and hands this repo to the settings he
   const text = readFileSync(file, 'utf8')
   assert.match(text, /^REPO=alexabreu\/factory-foreman$/m)
   assert.doesNotMatch(text, /marketplace remove/)
-  // Add, then always refresh; install, then always update; then the installed list decides.
+  // Add, then always refresh; a failed refresh, Claude Code update or Codex add fails the step.
   const order = (...steps) => { let at = -1; for (const s of steps) { const i = text.indexOf(s, at + 1); assert.ok(i > at, `${s} comes after the step before it`); at = i } }
-  order('plugin marketplace add "$REPO"\n', 'plugin marketplace "$2" factory-foreman')
-  order('plugin install factory-foreman@factory-foreman\n', 'plugin update factory-foreman@factory-foreman\n', 'if installed "$claude"')
-  order('marketplace "$codex" upgrade', 'plugin add factory-foreman@factory-foreman || true', 'if installed "$codex"')
+  order('plugin marketplace add "$REPO"\n', 'plugin marketplace "$2" factory-foreman || { echo')
+  order('marketplace "$claude" update && {', 'plugin install factory-foreman@factory-foreman;', 'plugin update factory-foreman@factory-foreman; } && claude_installed')
+  order('if ! marketplace "$codex" upgrade; then\n    failed+=("Codex")', 'elif ! "$codex" plugin add factory-foreman@factory-foreman; then', 'failed+=("Codex")')
+  assert.doesNotMatch(text, /"\$codex" plugin list/)
   assert.match(text, /failed\+=\("removing the old global factory-foreman/)
   assert.match(text, /args=\(--repo "\$REPO"/)
 })

@@ -35,49 +35,51 @@ echo; echo
 failed=()
 
 # Adds the marketplace (an add that fails because it's there already is fine), then always refreshes
-# it. Never removes it, so a failed step leaves what was installed. A factory-foreman marketplace
-# from elsewhere is left alone.
+# it; a failed refresh fails the step. Never removes it, so a failed step leaves what was installed.
+# A factory-foreman marketplace from elsewhere is left alone.
 marketplace() { # <app> <its refresh command>
   "$1" plugin marketplace add "$REPO"
   if ! "$1" plugin marketplace list --json 2>/dev/null | grep -qF "$REPO"; then
     echo "  A factory-foreman marketplace from somewhere else may be set up; it was left alone."
     return 1
   fi
-  "$1" plugin marketplace "$2" factory-foreman
+  "$1" plugin marketplace "$2" factory-foreman || { echo "  Refreshing the marketplace failed; the message above says why."; return 1; }
 }
 
-# Whether the app lists factory-foreman@factory-foreman as installed (Claude Code lists only installed ones).
-installed() { # <app>
-  "$1" plugin list --json 2>/dev/null | node -e '
+# Whether Claude Code has the plugin installed: `claude plugin list` lists installed plugins only
+# (its --help: "List installed plugins").
+claude_installed() {
+  "$claude" plugin list --json 2>/dev/null | node -e '
     let t = ""; process.stdin.on("data", (c) => { t += c }).on("end", () => {
-      const seen = (v) => v && typeof v === "object" && (Array.isArray(v) ? v.some(seen)
-        : ((v.id ?? v.pluginId) === "factory-foreman@factory-foreman" && v.installed !== false) || Object.values(v).some(seen))
-      try { process.exit(seen(JSON.parse(t)) ? 0 : 1) } catch { process.exit(1) }
+      try { process.exit(JSON.parse(t).some((p) => p.id === "factory-foreman@factory-foreman") ? 0 : 1) } catch { process.exit(1) }
     })'
 }
 
 if [[ -n "$claude" ]]; then
   echo "Claude Code…"
-  if marketplace "$claude" update; then
-    "$claude" plugin install factory-foreman@factory-foreman
-    "$claude" plugin update factory-foreman@factory-foreman
+  # install fails when it's installed already; update then brings it up to date, and must work.
+  if marketplace "$claude" update && { "$claude" plugin install factory-foreman@factory-foreman; "$claude" plugin update factory-foreman@factory-foreman; } && claude_installed; then
+    echo "  done."
+  else
+    failed+=("Claude Code")
   fi
-  if installed "$claude"; then echo "  done."; else failed+=("Claude Code"); fi
   echo
 fi
 
 if [[ -n "$codex" ]]; then
   echo "Codex…"
-  marketplace "$codex" upgrade && { "$codex" plugin add factory-foreman@factory-foreman || true; }
-  if installed "$codex"; then
+  if ! marketplace "$codex" upgrade; then
+    failed+=("Codex")
+  elif ! "$codex" plugin add factory-foreman@factory-foreman; then
+    echo "  codex plugin add factory-foreman@factory-foreman failed; its message is above."
+    failed+=("Codex")
+  else
     rules=$(ls -d "$codexhome"/plugins/cache/factory-foreman/factory-foreman/*/codex/factory-foreman.rules 2>/dev/null | sort -V | tail -1)
     if [[ -f "$rules" ]] && mkdir -p "$codexhome/rules" && cp "$rules" "$codexhome/rules/factory-foreman.rules"; then
       echo "  done."
     else
       failed+=("the Codex rule (expected at $rules)")
     fi
-  else
-    failed+=("Codex")
   fi
   echo
 fi

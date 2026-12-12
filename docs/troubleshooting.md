@@ -10,12 +10,16 @@ ones factory-foreman prints; one, "Executable doesn't exist", is Playwright's.
 What you see: the setup window sits at "Claude Code…" or "Codex…" for a while, or ends with "Not everything worked:
 Claude Code" (or Codex).
 
-Why: each app clones this repo's marketplace from GitHub. When GitHub is slow or unreachable, that step waits or
-fails. The messages above the summary come from the app and say which.
+Why: each app fetches this repo's marketplace from GitHub, and the setup file refreshes it and updates the plugin
+on every run. When GitHub is slow or unreachable, that waits or fails, and a failed refresh, update or install
+puts the app in "Not everything worked" rather than "done". The messages above the summary come from the app and
+say why.
 
 Fix: wait for it, or close the window and double-click the file again. Running it again is safe: it refreshes a
 marketplace that's already there instead of removing it, so a failed step leaves the plugin you had, and it leaves
-alone settings and files that aren't factory-foreman's.
+alone settings and files that aren't factory-foreman's. If Codex fails again with a message saying the plugin is
+already installed, Codex is set up; only its rule copy was skipped, so copy `packages/core/codex/factory-foreman.rules`
+into `~/.codex/rules/` by hand.
 
 ### Codex refuses an approval: "factory-foreman's Codex hook didn't check this command"
 
