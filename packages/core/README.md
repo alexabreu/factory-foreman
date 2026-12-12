@@ -195,7 +195,7 @@ agent's identity would close that; it isn't done.
 
 In Codex, a hook can't ask (its PreToolUse has no "ask"), so a prompt rule in
 the person's Codex settings does: `codex/factory-foreman.rules`, copied into
-`~/.codex/rules/` (a plugin can't ship rules; the setup file will copy it). The hooks check two
+`~/.codex/rules/` (a plugin can't ship rules; the [setup file](../../setup/Set%20up%20factory-foreman.command) copies it). The hooks check two
 things Codex's rule can't. Before the command runs, that the chat is set to
 "Ask for approval": in "Approve for me" Codex's automatic reviewer answers the
 prompt, and Full access never asks. That setting is in the chat's own record

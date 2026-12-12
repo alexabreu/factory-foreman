@@ -48,12 +48,22 @@ factory-foreman's own branches still merge their own way; reviews stay yours on 
 
 1. Install the [factory-foreman App](docs/github-app.md#installing-it-on-a-repo) on the repo. Publishing also needs
    write access to this repo ([why](docs/github-app.md#running-the-publisher)).
-2. Install the factory-foreman plugin in Claude Code (2.1.275 or later):
-   `/plugin install factory-foreman --marketplace alexabreu/factory-foreman`. It brings the CLI, the
-   approve and capture hooks, the skill and the reviewer agents, and checks your setup when a session starts. In
-   Codex, install the same plugin from the same marketplace, trust its hooks, and copy
-   `packages/core/codex/factory-foreman.rules` into `~/.codex/rules/`. A double-click setup file that does all of
-   this for Claude Code and Codex is on its way. Sign in to `gh`.
+2. Install the factory-foreman plugin. It brings the CLI, the approve and capture hooks, the skill and the
+   reviewer agents, and checks your setup when a session starts. On a Mac, double-click
+   [setup/Set up factory-foreman.command](setup/Set%20up%20factory-foreman.command). It says what it will change and
+   waits for a key press. It installs the plugin from this repo's main branch in Claude Code (2.1.275 or later) and
+   in Codex, whichever you have, turns on Claude Code's auto-update for this marketplace, and copies the Codex rule
+   into `~/.codex/rules/`. Sign in to `gh`.
+
+   After that, Claude Code picks up new versions by itself, a few minutes into a session. Codex doesn't. To update,
+   double-click the setup file again (it also copies the newest rule), then trust the plugin's hooks again, since
+   Codex asks after every update. Start a new Codex chat once you've trusted them; chats opened before don't run
+   the hooks.
+
+   To set it up by hand instead: in Claude Code,
+   `/plugin install factory-foreman --marketplace alexabreu/factory-foreman`. In Codex, install the same plugin
+   from the same marketplace, trust its hooks, and copy `packages/core/codex/factory-foreman.rules` into
+   `~/.codex/rules/`.
 3. Add `factory-foreman.config.json` to the repo (see [packages/core/README.md](packages/core/README.md#slices) for
    the test and preview settings). To pin the skill and agents per repo, deploy them with
    [APM](https://github.com/microsoft/apm) from `packages/core/apm`; APM doesn't deploy the hooks, the plugin does.
@@ -69,6 +79,8 @@ every command, the config, hooks, the AC gate, evidence and known limitations.
 | [docs/architecture.md](docs/architecture.md) | How it's built today, with diagrams |
 | [docs/github-app.md](docs/github-app.md) | The App: what it writes, its permissions, the publisher, installing it |
 | [packages/core/README.md](packages/core/README.md) | The CLI reference |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Common problems: what you see, why, and the fix |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
 | [docs/decisions.md](docs/decisions.md) | Every decision, with its source |
 | [docs/thin-runner.md](docs/thin-runner.md) | The plan for the next version (M1 to M4), paused while the prototype runs a real feature (D59) |
 | [docs/spikes.md](docs/spikes.md) | Spike results, and how to re-run them from `tools/spikes` |
