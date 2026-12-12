@@ -10,11 +10,11 @@ Hexagons are your taps: **Allow** in Claude Code, **Approve** in Codex.
 ```mermaid
 flowchart TB
   issue([Issue n]) --> sd[Draft the Shape]
-  sd --> sr[Reviewers settle every finding]
+  sd --> sr["Review: you settle every finding"]
   sr --> sc["Checkpoint: Shape vN on the issue"]
   sc --> sa{{"Allow: approve shape vN"}}
   sa --> dd["Draft the Design, with wireframes"]
-  dd --> dr[Reviewers settle every finding]
+  dd --> dr["Review: you settle every finding"]
   dr --> dc["Checkpoint: Design vN on the issue"]
   dc --> da{{"Allow: approve design vN"}}
   da --> so["Slice k: open its draft PR"]
@@ -22,7 +22,8 @@ flowchart TB
   st --> sb["Build, code review, iterate"]
   sb --> sp{{"Allow: approve slice k"}}
   sp -- "CI green" --> sm["The App merges slice k"]
-  sp -- "CI not green yet" --> smm{{"Allow: slice merge k"}}
+  sp -- "CI not green yet" --> ci[Wait for CI green]
+  ci --> smm{{"Allow: slice merge k"}}
   smm --> sm
   sm -- "more slices" --> so
   sm -- "last slice" --> fp["Feature PR to the default branch<br/>(not built: you open it)"]
@@ -31,7 +32,8 @@ flowchart TB
   am --> ar[Reviewers]
   ar -- "minor: vN.1 keeps the approval" --> so
   ar -- "material: next version" --> aa{{"Allow: approve the new version"}}
-  aa -- "open slices go stale until rebuilt" --> so
+  aa -- "Design: open slices go stale until rebuilt" --> so
+  aa -- "Shape: amend the Design first" --> am
 ```
 
 ## 1. Start on the issue
@@ -50,9 +52,10 @@ Those are guesses, so the agent shows you each one and you keep, edit or drop it
 any are left.
 
 Then the reviewers. The agent runs `factory-foreman review shape` and hands one brief to each reviewer agent your
-config names, plus the other vendor's model for a second opinion if it asks for one. Each finding comes back to
-you, and you settle it: accepted, changed in the draft, or overruled with your reason. If the draft changes after a review, it goes back to the
-reviewers before it can be posted.
+config names, plus the other vendor's model, if your config turns it on for this step. Each finding comes back
+to you, and you settle it: accepted, changed in the draft, or overruled with your reason. If the draft changes
+after a review, it goes back to every reviewer before it can be posted, up to `review.maxRounds` rounds. Past that,
+what's left is yours to settle: accept it, overrule it with a reason, or make it an open question.
 
 `factory-foreman checkpoint shape` posts it. This takes several minutes, since each batch is a workflow run. On the
 issue you'll see:

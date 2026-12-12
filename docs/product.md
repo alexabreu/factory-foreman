@@ -9,8 +9,8 @@ I build features with an agent in Claude Code or Codex. The sessions go well, an
 them is gone. On Tuesday we ruled out a modal because the list has to stay visible. By Thursday the session has
 been compacted, the next one starts fresh, and the only record is a large pull request.
 
-Reviewers get the worst of it. They see the diff, but not what was asked for or what was ruled out. So they ask
-in comments and I answer from memory, or they approve something they can't really judge.
+It's worst for reviewers. They see the diff, but not what was asked for or what was ruled out. So they ask in
+comments and I answer from memory, or they approve something they can't really judge.
 
 Approvals are loose too. "Looks good, go ahead" typed into a chat approves something, but nobody can say later
 which version it was, and the agent could have typed it.
@@ -26,21 +26,22 @@ already look, and find the decisions, versions and evidence on the issue and the
 
 factory-foreman moves a feature through checkpoints on its GitHub issue:
 
-- A **Shape** says what the feature must do and for whom: the problem, what's out of scope, and numbered
+- The Shape says what the feature must do and for whom: the problem, what's out of scope, and numbered
   acceptance criteria.
-- A **Design** says how: the approach, the contracts the tests will use, wireframes for anything visual, and the
+- The Design says how: the approach, the contracts the tests will use, wireframes for anything visual, and the
   numbered slices that build it.
-- Each **slice** is one small stacked pull request, with its own frozen acceptance tests.
+- Each slice is one small stacked pull request, with its own frozen acceptance tests.
 
 Before a Shape or Design is posted, reviewer agents read it, and the other vendor's model can give a second
-opinion. You settle every finding first. If the draft changes after a review, it goes back to the reviewers.
+opinion. You settle every finding first. If the draft changes after a review, it goes back to every reviewer, up
+to `review.maxRounds` rounds; past that, what's left is yours to settle.
 
 Each checkpoint posts to the issue as a new version, with a changelog. Decisions you make in the chat are pulled
 out as you go; you keep, edit or drop each one, and the kept ones go into a Decisions table on the issue.
 
 You approve each version, and each slice, with the harness's own permission prompt: **Allow** in Claude Code,
-**Approve** in Codex. The prompt shows what you're approving, and the approval is posted under your own GitHub login, tied to
-exactly that version or commit.
+**Approve** in Codex. The prompt shows what you're approving, and the approval is posted under your own GitHub
+login, tied to exactly that version or commit.
 
 You can change your mind at any point. An approved version is changed with an amendment, which opens with
 "Changed since vN, because …" and lists what was added, changed and removed, and which slices it touches. Small
@@ -49,17 +50,17 @@ slices needs approving again.
 
 A slice is held to its tests. They're written first, from the Shape and Design only, and frozen. The slice is
 refused unless each test failed before it and passes after it, and unless it stays inside its files and line
-budget. Each iteration posts screenshots of the app before and after.
+budget. In each iteration, each visual criterion is shown in screenshots at the slice's base and head.
 
 ## The value
 
-Decisions survive the session. The next session, or the next person, starts from the issue, not from memory.
+Decisions survive the session. The next session, or the next person, starts from the issue.
 Changing course is cheap because the change is recorded with its reason.
 
-Reviewers get small pull requests, each tied to the criteria it covers, the tests that prove them and the
-decisions behind it.
+Reviewers get small pull requests, each tied to its criteria and the tests for them.
 
-An approval names a version or a commit, came from a person tapping a prompt, and is on GitHub under their name.
+An approval names a version or commit, is asked of a person in the app's own prompt, and posts under the
+approver's login.
 
 ## A day with it
 
@@ -73,11 +74,11 @@ the diff and tap Allow. Once CI is green the App merges it.
 
 Halfway through slice 2 you realise a contract is wrong. You tell the agent. It amends the Design, the reviewers
 read the change, and v3 posts with "Changed since v2, because …" at the top. You approve it, and slice 2 is
-rebuilt against it. A teammate who opens the issue later can follow all of it.
+rebuilt against it.
 
 ## What it doesn't do
 
-- It doesn't build, host or preview your app. Your repo's own scripts, CI and dev server do that.
+- It doesn't build or host your app. It runs your own preview command to take screenshots.
 - It isn't a sandbox. The approve guard stops an honest agent's mistakes. An agent determined to get around it runs
   as you, with your GitHub login, and could. Isolating the agent's credentials is deferred.
 - It doesn't replace your repo's review. The feature branch merges into your default branch through your normal
