@@ -17,7 +17,9 @@ const readAll = (dir, step) => {
   if (!existsSync(file(dir, step))) return {}
   try {
     const all = JSON.parse(readFileSync(file(dir, step), 'utf8'))
-    return all && typeof all === 'object' && !Array.isArray(all.rounds) ? all : {}
+    if (!all || typeof all !== 'object' || Array.isArray(all.rounds)) return {}
+    // Older files may hold a round that briefed no one; it isn't a round.
+    return Object.fromEntries(Object.entries(all).map(([ base, rounds ]) => [ base, Array.isArray(rounds) ? rounds.filter((r) => r?.reviewers?.length) : [] ]))
   } catch {
     return {}
   }
@@ -26,6 +28,8 @@ const writeAll = (dir, step, all) => {
   mkdirSync(join(dir, 'reviews'), { recursive: true })
   writeFileSync(file(dir, step), `${JSON.stringify(all, null, 2)}\n`)
 }
+
+export const maxRounds = (config) => config.review?.maxRounds ?? 2
 
 export const readRounds = (dir, step, base) => readAll(dir, step)[String(base)] ?? []
 

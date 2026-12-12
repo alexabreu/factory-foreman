@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { Refusal } from '../errors.mjs'
 import { hash } from '../issue/records.mjs'
 import { parseDraft, withoutChanges } from '../steps/structure.mjs'
+import { readRounds } from './rounds.mjs'
 
 export const SECOND_OPINION = 'second-opinion'
 export const SETTLEMENTS = [ 'accepted', 'changed', 'overruled' ]
@@ -124,9 +125,14 @@ export function saveReview(stateDir, { step, draft, reviewers, findings, at, rou
 }
 
 // The saved review for the draft as it is now, or a refusal saying what to do.
-export function requireReview(stateDir, { step, draft, reviewers }) {
+export function requireReview(stateDir, { step, draft, reviewers, maxRounds }) {
   if (!reviewers.length) return null
   const digest = draftHash(draft)
+  // A draft changed since its latest round was briefed goes back to the reviewers, until the cap.
+  const rounds = readRounds(stateDir, step, draft.meta.base)
+  if (rounds.length && rounds.at(-1).hash !== digest && rounds.length < maxRounds) {
+    throw new Refusal(`The ${step} draft changed since round ${rounds.length} was briefed. Run factory-foreman review ${step} for round ${rounds.length + 1}, settle its findings, and save them: factory-foreman review save ${step} --findings <file>.`, { round: rounds.length, hash: digest })
+  }
   const file = reviewFile(stateDir, step, digest)
   if (!existsSync(file)) {
     throw new Refusal(`The ${step} draft hasn't been reviewed as it is now (hash ${digest.slice(0, 12)}). Run factory-foreman review ${step}, have ${reviewers.join(', ')} review it, settle every finding, and run factory-foreman review save ${step} --findings <file>. Any edit after saving needs a new save.`, { reviewers, hash: digest })

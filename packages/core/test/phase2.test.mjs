@@ -195,9 +195,10 @@ test('review prints one brief per reviewer with the draft hash; checkpoint waits
   assert.equal(saved.length, 1)
   assert.match(saved[0], /^shape-[0-9a-f]{64}\.json$/)
 
-  // An edit after saving needs a new review save.
+  // An edit after saving goes back to the reviewers.
   writeDraft(ana.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing between devices, for now.'))
-  assert.match((await ana.run('checkpoint', 'shape')).err, /hasn't been reviewed as it is now/)
+  assert.match((await ana.run('checkpoint', 'shape')).err, /changed since round 1 was briefed/)
+  await ana.run('review', 'shape')
   await settle(ana, 'shape')
   const posted = await ana.run('checkpoint', 'shape', '--json')
   assert.equal(posted.code, 0, posted.err)
@@ -1009,7 +1010,7 @@ test('review rounds: a changed draft always goes back to the reviewers; draft --
   await settle(ana, 'shape', { 'test-verification-engineer': [ { id: 'T9', text: 'x', settlement: 'accepted' } ], 'product-engineer': [] })
   // No finding changed the draft, but its text did: round 2 briefs every reviewer on the diff.
   writeDraft(ana.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing, later.'))
-  assert.match((await ana.run('checkpoint', 'shape')).err, /hasn't been reviewed as it is now/)
+  assert.match((await ana.run('checkpoint', 'shape')).err, /changed since round 1 was briefed/)
   const edited = JSON.parse((await ana.run('review', 'shape', '--json')).out)
   assert.deepEqual([ edited.round, edited.briefs.map((b) => b.reviewer) ], [ 2, [ 'test-verification-engineer', 'product-engineer' ] ])
   for (const b of edited.briefs) assert.match(b.brief, /^Round 2 of the review[\s\S]*Lines removed:\n- Syncing between devices\.\n\nLines added:\n\+ Syncing, later\./)
@@ -1041,6 +1042,31 @@ test('review rounds: a changed draft always goes back to the reviewers; draft --
   // Printed again, the new reviewer's brief is still the full one.
   const again = JSON.parse((await main([ 'review', 'shape', '--json' ], () => ({ ...bob.ctx(), config: () => ({ ...structuredClone(DEFAULTS), ...REVIEWED, reviewers: { shape: [ 'test-verification-engineer', 'product-engineer' ], design: [] } }) }))).out)
   assert.deepEqual(again.briefs.map((b) => b.brief), r2.briefs.map((b) => b.brief))
+})
+
+test('review rounds: an edit between review and save goes back to the reviewers before checkpoint; a round that briefed no one is not a round', async () => {
+  const world = fakeGitHub({ permissions: { ana: 'write' } })
+  world.addIssue(7, '')
+  const both = { 'test-verification-engineer': [], 'product-engineer': [] }
+  const ana = developer(world, 'ana', { config: { reviewers: { shape: Object.keys(both), design: [] } } })
+  await ana.run('draft', 'shape')
+  // An older rounds file may hold a round recorded with no reviewers.
+  const roundsFile = join(ana.dir(), 'reviews', 'shape-rounds.json')
+  mkdirSync(join(ana.dir(), 'reviews'), { recursive: true })
+  writeFileSync(roundsFile, JSON.stringify({ 0: [ { k: 1, hash: 'x', body: '', reviewers: [], at: '2026-12-01T00:00:00.000Z' } ] }))
+  writeDraft(ana.draft('shape'), SHAPE)
+  const r1 = JSON.parse((await ana.run('review', 'shape', '--json')).out)
+  assert.deepEqual([ r1.round, r1.briefs.length ], [ 1, 2 ])
+  // Drafting another file leaves the step's rounds alone.
+  await ana.run('draft', 'shape', '--draft', join(ana.cwd, 'other.md'))
+  assert.ok(existsSync(roundsFile))
+  // Rewritten after round 1 was briefed, then saved: checkpoint sends it to round 2.
+  writeDraft(ana.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing, later.'))
+  await settle(ana, 'shape', both)
+  assert.match((await ana.run('checkpoint', 'shape')).err, /The shape draft changed since round 1 was briefed\. Run factory-foreman review shape for round 2/)
+  assert.equal(JSON.parse((await ana.run('review', 'shape', '--json')).out).round, 2)
+  await settle(ana, 'shape', both)
+  assert.equal((await ana.run('checkpoint', 'shape')).code, 0)
 })
 
 test('capture: an agent-only stretch makes no model call; with no person in the session, notes are left for the person', async () => {

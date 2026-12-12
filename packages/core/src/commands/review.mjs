@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { Refusal } from '../errors.mjs'
 import { SECOND_OPINION, reviewFile, brief, secondOpinionCommand, visualReviewers, checkSettlements, draftHash, parseFindings, readDraftFile, reviewersFor, saveReview } from '../review/briefs.mjs'
-import { lineDiff, markSaved, readRounds, recordRound } from '../review/rounds.mjs'
+import { lineDiff, markSaved, maxRounds, readRounds, recordRound } from '../review/rounds.mjs'
 import { inCodexSandbox } from '../state/local.mjs'
 import { parseDraft } from '../steps/structure.mjs'
 import { approvedBody, loadIssue, requireStep, title } from './common.mjs'
@@ -31,7 +31,7 @@ const readSaved = (dir, step, hash) => {
 // Which round this review is, and who it briefs. The same draft again is the
 // same round; a changed draft is the next one, up to review.maxRounds.
 async function nextRound(ctx, { step, draft, digest, reviewers }) {
-  const max = ctx.config().review?.maxRounds ?? 2
+  const max = maxRounds(ctx.config())
   const dir = ctx.stateDir()
   const base = draft.meta.base
   const rounds = readRounds(dir, step, base)
@@ -147,20 +147,15 @@ async function save(ctx, { positionals, flags }) {
   } catch (error) {
     throw new Refusal(`Can't read ${flags.findings} as JSON: ${error.message}`)
   }
-  // A later round re-reviews some reviewers, who must answer; the others'
-  // settled findings carry over from the round before.
+  // A reviewer who answered an earlier save of this round keeps those findings.
   const rounds = readRounds(ctx.stateDir(), step, draft.meta.base)
   const roundNo = Math.max(1, rounds.length)
   if (roundNo > 1 && findings?.reviewers && typeof findings.reviewers === 'object' && !Array.isArray(findings.reviewers)) {
-    const earlier = readSaved(ctx.stateDir(), step, rounds.at(-2).saved)
     const thisRound = readSaved(ctx.stateDir(), step, rounds.at(-1).saved)
     const asked = new Set(rounds.at(-1).reviewers ?? [])
-    // The others carry over from the round before; those asked again from their
-    // own earlier save in this round, once they've answered it.
     for (const r of reviewers) {
       if (r in findings.reviewers) continue
-      if (!asked.has(r) && earlier?.reviewers?.[r]) findings.reviewers[r] = earlier.reviewers[r]
-      else if (asked.has(r) && thisRound?.reviewers?.[r]) findings.reviewers[r] = thisRound.reviewers[r]
+      if (asked.has(r) && thisRound?.reviewers?.[r]) findings.reviewers[r] = thisRound.reviewers[r]
     }
   }
   const problems = checkSettlements(findings, reviewers)

@@ -98,7 +98,7 @@ sequenceDiagram
 2. **Review.** `review` writes one brief per configured reviewer, plus a second opinion from the other vendor's
    model for the steps that ask for it. The agent runs them as subagents and settles every finding (accepted,
    changed, or overruled with a reason). A draft gets at most two rounds by default (`review.maxRounds`), and `draft --reset` starts them over; a
-   changed draft always gets the second, which re-briefs every reviewer on what changed. `checkpoint` refuses a draft whose saved review doesn't match it.
+   changed draft always gets the second, which re-briefs every reviewer on what changed. `checkpoint` refuses a draft whose saved review doesn't match it, and, before the last round, one that changed since its latest round was briefed.
 3. **Checkpoint** posts the draft as the next version. **Amend** changes an approved version: minor (criteria, contracts, visual behaviors,
    slices and wireframes unchanged; keeps the approval) or material (a new version that needs approval, naming the slices it affects).
    An amended version opens with "Changed since vN, because …": the reason, the items added, changed and removed, and the

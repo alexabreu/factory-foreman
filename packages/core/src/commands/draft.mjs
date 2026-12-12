@@ -43,7 +43,8 @@ export async function draft(ctx, { positionals, flags }) {
     }
     // An amended version's "Changed since" block belongs to that version, not the next draft.
     const body = current ? withoutChanges(current.body) : SKELETON[step]
-    clearRounds(ctx.stateDir(), step)
+    // A fresh draft of the step starts its review rounds over.
+    if (!flags.draft) clearRounds(ctx.stateDir(), step)
     writeFileSync(file, withFrontMatter({ step, issue: n, base, baseHash: current ? hash(current.body) : '' }, body))
   }
 
