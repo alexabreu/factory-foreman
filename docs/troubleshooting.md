@@ -1,7 +1,7 @@
 # Troubleshooting
 
-Problems people have run into, with what you see, why it happens and how to fix it. The quoted messages are the
-ones factory-foreman prints.
+Problems people have run into, with what you see, why it happens and how to fix it. Most quoted messages are the
+ones factory-foreman prints; one, "Executable doesn't exist", is Playwright's.
 
 ## Setup
 
@@ -13,8 +13,9 @@ Claude Code" (or Codex).
 Why: each app clones this repo's marketplace from GitHub. When GitHub is slow or unreachable, that step waits or
 fails. The messages above the summary come from the app and say which.
 
-Fix: wait for it, or close the window and double-click the file again. It removes and re-adds the marketplace each
-time, so running it twice is safe.
+Fix: wait for it, or close the window and double-click the file again. Running it again is safe: it refreshes a
+marketplace that's already there instead of removing it, so a failed step leaves the plugin you had, and it leaves
+alone settings and files that aren't factory-foreman's.
 
 ### Codex refuses an approval: "factory-foreman's Codex hook didn't check this command"
 

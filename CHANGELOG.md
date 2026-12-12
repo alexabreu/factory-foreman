@@ -4,18 +4,20 @@ What changed for you in each version, newest first. Decision ids (D76) point to 
 
 ## Unreleased
 
-- The guard's rules on `gh` merges, reviews and comments, and the merge ask, apply only in repos with a
-  `factory-foreman.config.json` (D76). The plugin is installed for you, so before this it ran in all your
-  projects. Elsewhere it still guards factory-foreman's own commands and refuses hand-written records.
 - The AC gate counts a test id as already in the base only when a source or test file names it. Show scripts and
   factory-foreman's own files no longer count.
 - A test that imports a package while the repo has no `node_modules` is refused with "install them first", not as
   a file the slice doesn't add. The gate also refuses when `git grep` fails, instead of treating the id as new.
 - An amended Shape or Design version opens with "Changed since vN, because …": what was added, changed and
   removed since the approved version, the reason, and the slices it touches. The Allow prompt shows the reason.
-- A draft that changes after its review goes back to the reviewers.
 - A double-click setup file installs the plugin in Claude Code and Codex, and turns on Claude Code's auto-update
-  for it.
+  for it (D79). To update in Codex, run it again.
+
+## 0.1.0-alpha.13 (11 Dec 2026)
+
+- The guard's rules on `gh` merges, reviews and comments, and the merge ask, apply only in repos with a
+  `factory-foreman.config.json` (D76). The plugin is installed for you, so before this it ran in all your
+  projects. Elsewhere it still guards factory-foreman's own commands and refuses hand-written records.
 
 ## 0.1.0-alpha.12 (11 Dec 2026)
 

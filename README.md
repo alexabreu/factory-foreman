@@ -55,10 +55,10 @@ factory-foreman's own branches still merge their own way; reviews stay yours on 
    in Codex, whichever you have, turns on Claude Code's auto-update for this marketplace, and copies the Codex rule
    into `~/.codex/rules/`. Sign in to `gh`.
 
-   After that, Claude Code picks up new versions by itself, a few minutes into a session. Codex doesn't: run
-   `codex plugin marketplace upgrade` to update (or double-click the setup file again, which also copies the
-   newest rule), then trust the plugin's hooks again, since Codex asks after every
-   update. Start a new Codex chat once you've trusted them; chats opened before don't run the hooks.
+   After that, Claude Code picks up new versions by itself, a few minutes into a session. Codex doesn't. To update,
+   double-click the setup file again (it also copies the newest rule), then trust the plugin's hooks again, since
+   Codex asks after every update. Start a new Codex chat once you've trusted them; chats opened before don't run
+   the hooks.
 
    To set it up by hand instead: in Claude Code,
    `/plugin install factory-foreman --marketplace alexabreu/factory-foreman`. In Codex, install the same plugin
