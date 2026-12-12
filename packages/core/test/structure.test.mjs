@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { DEFAULTS } from '../src/config/load.mjs'
-import { checkStructure, countWords, parseDraft, splitFrontMatter, withFrontMatter } from '../src/steps/structure.mjs'
+import { checkStructure, countWords, parseDraft, splitFrontMatter, structuralBlocks, withFrontMatter, withoutChanges } from '../src/steps/structure.mjs'
+import { affectedSlices } from '../src/slices/plan.mjs'
+import { changedItems, changesBlock } from '../src/steps/changes.mjs'
 
 // The image the DESIGN fixture pins, and its hash.
 export const WIREFRAME_PNG = Buffer.from('a wireframe')
@@ -199,4 +201,37 @@ test('fences with info strings, longer fences and tildes hide their contents', (
 test('a draft that ends inside a code block is refused', () => {
   const problems = checkStructure('shape', parseDraft(`${SHAPE}\nExample:\n\`\`\`\nGET /books?unread=1\n`), { budgets: DEFAULTS.budgets })
   assert.ok(problems.some((p) => /never closed/.test(p)), problems.join('\n'))
+})
+
+test('a Design amendment names its added, changed and removed items: contracts, slices, sections', () => {
+  const after = DESIGN
+    .replace('"testIds": ["item-toggle"]', '"testIds": ["item-toggle", "item-label"]')
+    .replace('```\n\n## Visual', '```\n```contract\n{ "name": "filter", "testIds": ["filter"], "files": ["src/main.ts"] }\n```\n\n## Visual')
+    .replace('2. Filter (AC-2)\n', '')
+    .replace('Keep state in reading-list.ts.', 'Keep state in reading-list.ts, persisted.')
+  assert.deepEqual(changedItems(parseDraft(DESIGN), parseDraft(after)), {
+    added: [ 'contract filter' ],
+    changed: [ 'contract toggle', 'section Approach' ],
+    removed: [ 'slice 2' ],
+  })
+  // A version that opens with the block parses the same as one without it.
+  const block = changesBlock({ step: 'design', previous: 'v1', reason: 'x <!-- y', changes: { added: [], changed: [], removed: [] }, slices: [ 1 ] })
+  assert.match(block, /x &lt;!-- y/)
+  assert.match(block, /> - No item changed: whitespace or formatting only\n>\n> Slices it touches: 1\./)
+  const body = splitFrontMatter(DESIGN).body
+  const amended = parseDraft(block + body)
+  assert.equal(amended.lead, parseDraft(body).lead)
+  assert.equal(amended.words, parseDraft(body).words)
+  assert.equal(withoutChanges(block + body), body)
+})
+
+test('a renamed slice is wording, named by its title; two contracts with one name stay two', () => {
+  const renamed = changedItems(parseDraft(DESIGN), parseDraft(DESIGN.replace('2. Filter (AC-2)', '2. Filter unread (AC-2)')))
+  assert.deepEqual(renamed, { added: [], changed: [ 'slice 2 title' ], removed: [] })
+  assert.equal(structuralBlocks(parseDraft(DESIGN)), structuralBlocks(parseDraft(DESIGN.replace('2. Filter (AC-2)', '2. Filter unread (AC-2)'))))
+  const twice = DESIGN.replace('```\n\n## Visual', '```\n```contract\n{ "name": "toggle", "testIds": ["other"], "files": ["src/main.ts"] }\n```\n\n## Visual')
+  const changed = twice.replace('"testIds": ["other"]', '"testIds": ["other", "more"]')
+  assert.deepEqual(changedItems(parseDraft(twice), parseDraft(changed)), { added: [], changed: [ 'contract toggle #2' ], removed: [] })
+  assert.notEqual(structuralBlocks(parseDraft(twice)), structuralBlocks(parseDraft(changed)))
+  assert.deepEqual(affectedSlices({ step: 'design', before: parseDraft(twice), after: parseDraft(changed) }), [ 1 ])
 })

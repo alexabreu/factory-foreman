@@ -48,7 +48,10 @@ export async function approve(ctx, { positionals, flags = {}, argv = [] }) {
   const plain = (s) => String(s ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim()
   const shown = parseDraft(current.body)
   const items = step === 'shape' ? shown.criteria.map((c) => `  ${plain(c.id)}: ${plain(c.criterion)}${c.visual ? ' (visual)' : ''}`) : shown.slices.map((s) => `  ${s.n}. ${plain(s.title)}${s.acs.length ? ` (${plain(s.acs.join(', '))})` : ''}`)
-  const summary = [ `${title(step)} ${version} on #${n}${state.issue.url ? ` (${plain(state.issue.url)})` : ''}, posted by @${plain(info.latest.author)}:`, ...(items.length ? items : [ `  ${plain(shown.lead)}` ]) ].join('\n')
+  // An amendment says why it changed what the person approved before.
+  const since = info.latest.since ?? info.latest.previous
+  const why = info.latest.amend && since ? [ `Changed since ${plain(since)}, because ${plain(info.latest.reason)}` ] : []
+  const summary = [ `${title(step)} ${version} on #${n}${state.issue.url ? ` (${plain(state.issue.url)})` : ''}, posted by @${plain(info.latest.author)}:`, ...why, ...(items.length ? items : [ `  ${plain(shown.lead)}` ]) ].join('\n')
   const how = await confirm(ctx, { flags, argv, bind: `approve:${github.repo}:${n}:${step}:${version}:${info.latest.comment.id}:${info.latest.hash}:${approver}`, summary, question: `Approve ${title(step)} ${version} on #${n} as @${approver}?`, no: 'Not approved.' })
   if (how.describe) return how.describe
   // Someone may have checkpointed while the person was reading and typing.

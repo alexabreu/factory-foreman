@@ -12,7 +12,7 @@ const rows = lines.map((line) => {
   return { line, cells, id, n: Number(id.slice(1)), decision, status, source, text: `${decision} ${source}` }
 })
 const DATE = String.raw`\d{1,2} [A-Z][a-z]{2}`
-const STATUS = new RegExp(String.raw`^(Decided, ${DATE}( \([^)]+\))?|Provisional, ${DATE}|Superseded by D\d+)(; partly superseded by D\d+( and D\d+)*)?$`)
+const STATUS = new RegExp(String.raw`^(Decided, ${DATE}( \([^)]+\))?|Provisional, ${DATE}|Proposed, ${DATE}|Superseded by D\d+)(; partly superseded by D\d+( and D\d+)*)?$`)
 // "Supersedes D30's order and D34" names D30 and D34; "Supersedes D10, after D23" names only D10:
 // the list ends at a full stop, a semicolon, or a comma that doesn't lead to another id.
 const supersedes = (r) => [ ...r.text.matchAll(/supersedes ([^.;]*)/gi) ]

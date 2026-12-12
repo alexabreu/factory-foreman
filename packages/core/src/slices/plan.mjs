@@ -1,6 +1,7 @@
 // What a slice owns, read from the approved Design (and Shape): its acceptance
 // criteria, its files and the contracts it builds.
 import { Refusal } from '../errors.mjs'
+import { changedKeys, structuralItems } from '../steps/structure.mjs'
 
 export const sliceBranch = (issue, n) => `factory-foreman/${issue}-slice-${n}`
 export const issueBranch = (issue) => `factory-foreman/${issue}`
@@ -46,30 +47,19 @@ export function acsIn(text, name = '') {
 }
 
 // Which of the approved Design's slices an amendment touches: for a Shape, the
-// slices owning a changed criterion; for a Design, the slices whose criteria,
-// files, contracts, visual behaviors or wireframes differ.
-const squash = (s) => String(s).replace(/\s+/g, ' ').trim()
-function sliceView(design, n) {
-  const slice = design.slices.find((s) => s.n === n)
-  if (!slice) return null
-  const contracts = design.contracts.filter((c) => !c.error).map((c) => c.value).filter((c) => (c.slice !== undefined ? c.slice === n : (c.files ?? []).some((f) => slice.files.includes(f))))
-  return JSON.stringify({
-    acs: slice.acs,
-    files: slice.files,
-    contracts,
-    visual: design.visualBehaviors.filter((v) => slice.acs.includes(v.id)).map((v) => [ v.id, squash(v.text) ]),
-    wireframes: design.wireframes.filter((w) => slice.acs.includes(w.id)).map((w) => [ w.id, w.state, w.hash ]),
-  })
+// slices owning a changed criterion; for a Design, the slices that changed, or
+// that own (before or after) a contract, visual behavior or wireframe that did.
+function owns(draft, n, { kind, item }) {
+  const slice = draft.slices.find((s) => s.n === n)
+  if (!slice || !item) return false
+  if (kind === 'contract') return item.slice !== undefined ? item.slice === n : (item.files ?? []).some((f) => slice.files.includes(f))
+  if (kind === 'visual' || kind === 'wireframe') return slice.acs.includes(item.id)
+  return false
 }
 export function affectedSlices({ step, before, after, design }) {
-  if (step === 'shape') {
-    if (!design) return []
-    const key = (c) => JSON.stringify([ squash(c.criterion), c.visual ])
-    const old = new Map(before.criteria.map((c) => [ c.id, key(c) ]))
-    const now = new Map(after.criteria.map((c) => [ c.id, key(c) ]))
-    const changed = new Set([ ...old.keys(), ...now.keys() ].filter((id) => old.get(id) !== now.get(id)))
-    return design.slices.filter((s) => s.acs.some((a) => changed.has(a))).map((s) => s.n)
-  }
+  const changed = changedKeys(before, after)
+  if (step === 'shape') return design ? design.slices.filter((s) => s.acs.some((a) => changed.has(a))).map((s) => s.n) : []
+  const items = [ structuralItems(before), structuralItems(after) ]
   const numbers = [ ...new Set([ ...before.slices, ...after.slices ].map((s) => s.n)) ].sort((a, b) => a - b)
-  return numbers.filter((n) => sliceView(before, n) !== sliceView(after, n))
+  return numbers.filter((n) => changed.has(`slice ${n}`) || [ ...changed ].some((k) => [ before, after ].some((d, i) => items[i].has(k) && owns(d, n, items[i].get(k)))))
 }

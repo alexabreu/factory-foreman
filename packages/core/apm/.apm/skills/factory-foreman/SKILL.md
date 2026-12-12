@@ -147,6 +147,18 @@ v1.1, v1.2… and keeps the approval, so there is nothing to approve. If any of
 them changed, it is material: it is posted as the next version and the person
 approves it as usual. Tell the person which it was.
 
+If the person asks for changes to an amendment before approving it, draft
+again and checkpoint (or amend with a new reason): the new version is still
+measured against the last approved one and keeps the reason. Write the reason
+for the person: it opens the new version as "Changed since
+vN, because <reason>", followed by what was added, changed and removed and
+the slices it touches, and the Allow prompt repeats it. Start the next draft
+with `draft --reset`, which leaves that block out; never copy it into a draft.
+Merged slices stay as they are. Once a material amendment is approved, open
+slices pinned to the older version are stale until rebuilt against it, and a
+material Shape amendment needs the Design amended against it before new slices
+open.
+
 `factory-foreman status` shows each step's latest and approved version and any
 open blocking questions.
 

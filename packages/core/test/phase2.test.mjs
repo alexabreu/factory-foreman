@@ -280,17 +280,52 @@ test('amend: wording only is minor and keeps the approval; a changed criterion i
   assert.equal(JSON.parse(material.out).minor, false)
   assert.match((await ana.run('status')).out, /Shape: v2 awaiting approval \(v1\.1 approved\)/)
 
-  // Not approved, so there's nothing to amend.
-  await ana.run('draft', 'shape', '--reset')
-  writeDraft(ana.draft('shape'), SHAPE.replace('Anyone keeping a reading list.', 'Anyone who keeps a reading list.'))
-  await settle(ana, 'shape')
-  const early = await ana.run('amend', 'shape', '--reason', 'Wording')
-  assert.equal(early.code, 2)
-  assert.match(early.err, /isn't approved, so there is nothing to amend/)
-
   const approveV2 = await developer(world, 'ben', { isTTY: true, answer: 'YES' }).run('approve', 'shape', 'v2')
   assert.equal(approveV2.code, 0, approveV2.err)
   assert.match((await ana.run('status')).out, /Shape: v2 approved/)
+})
+
+test('an amended version opens with "Changed since vN, because …", which the next draft drops', async () => {
+  const { world, ana } = await approvedShape()
+  const shapeBody = () => world.issues.get(7).artifacts.find((a) => a.versions[0].name === 'Shape').versions.at(-1).body
+
+  // A material amendment: one criterion changed, one added, a section reworded.
+  await ana.run('draft', 'shape', '--reset')
+  writeDraft(ana.draft('shape'), SHAPE.replace('| The list can show only unread books | no |', '| The list can show only unread books, newest first | no |\n| AC-3 | The count of unread books is shown | no |').replace('Syncing between devices.', 'Syncing between devices, and sharing lists.'))
+  await settle(ana, 'shape')
+  const material = await ana.run('amend', 'shape', '--reason', 'Readers asked\nfor the newest first', '--json')
+  assert.equal(material.code, 0, material.err)
+  const v2 = shapeBody()
+  assert.match(v2, /^<!-- factory-foreman:changed-since -->\n> \*\*Changed since v1, because\*\* Readers asked for the newest first\n>\n> - Added: AC-3\n> - Changed: AC-2, section Out of scope\n>\n> Slices it touches: none\. Merged slices stay as they are\. Once this version is approved, every open slice is stale until the Design is amended against it and approved\.\n<!-- \/factory-foreman:changed-since -->\n\nReaders lose track/)
+  // The block isn't part of the Shape: the lead and criteria read as before.
+  const parsed = parseDraft(v2)
+  assert.match(parsed.lead, /^Readers lose track/)
+  assert.deepEqual(parsed.criteria.map((c) => c.id), [ 'AC-1', 'AC-2', 'AC-3' ])
+
+  // The person sees why when asked to approve it.
+  const ben = developer(world, 'ben', { isTTY: true })
+  let asked = ''
+  const base = ben.ctx
+  ben.ctx = () => ({ ...base(), prompt: async (q) => { asked = q; return 'y' } })
+  assert.equal((await main([ 'approve', 'shape', 'v2' ], ben.ctx)).code, 0)
+  assert.match(asked, /posted by @ana:\nChanged since v1, because Readers asked for the newest first\n {2}AC-1/)
+
+  // The next draft starts from v2 without its block, and the next amendment writes its own.
+  await ana.run('draft', 'shape', '--reset')
+  assert.doesNotMatch(readFileSync(ana.draft('shape'), 'utf8'), /changed-since|Changed since/)
+  writeDraft(ana.draft('shape'), readFileSync(ana.draft('shape'), 'utf8').replace('Anyone keeping a reading list.', 'Anyone who keeps a reading list.'))
+  await settle(ana, 'shape')
+  const minor = await ana.run('amend', 'shape', '--reason', 'Wording', '--json')
+  assert.equal(minor.code, 0, minor.err)
+  assert.equal(JSON.parse(minor.out).version, 'v2.1')
+  const v21 = shapeBody()
+  assert.equal(v21.match(/Changed since/g).length, 1)
+  assert.match(v21, /Changed since v2, because\*\* Wording\n>\n> - Changed: section Who it's for\n>\n> Wording only: it keeps the approval, and no slice is affected\./)
+  // A pasted block is still the factory's: a draft holding one is refused.
+  await ana.run('draft', 'shape', '--reset')
+  writeDraft(ana.draft('shape'), v21.replace('Anyone who keeps', 'Anyone who still keeps'))
+  await settle(ana, 'shape')
+  assert.match((await ana.run('amend', 'shape', '--reason', 'Wording')).err, /holds a "Changed since" block[\s\S]*factory-foreman draft shape --reset/)
 })
 
 test('a minor amendment of an older approval doesn\'t carry past a material version', () => {
@@ -1135,4 +1170,54 @@ test('a reviewer who didn\'t render a wireframe gets its pinned image from GitHu
   assert.deepEqual(readFileSync(got), png)
   // Offline: no image, no error.
   assert.equal(await pinnedImage({ stateDir: () => state, github: () => ({ blob: async () => { throw new Error('offline') } }) }, { ...w, commit: 'd'.repeat(40) }), null)
+})
+
+test('a material amendment awaiting approval keeps its "Changed since" block and reason through the next checkpoint or amend', async () => {
+  // A version that isn't an amendment, and isn't approved, has nothing to amend.
+  {
+    const { ana } = setup()
+    await ana.run('draft', 'shape')
+    writeDraft(ana.draft('shape'), SHAPE)
+    await settle(ana, 'shape')
+    assert.equal((await ana.run('checkpoint', 'shape')).code, 0)
+    await ana.run('draft', 'shape', '--reset')
+    writeDraft(ana.draft('shape'), SHAPE.replace('Anyone keeping a reading list.', 'Anyone who keeps a reading list.'))
+    await settle(ana, 'shape')
+    const early = await ana.run('amend', 'shape', '--reason', 'Wording')
+    assert.equal(early.code, 2)
+    assert.match(early.err, /isn't approved, so there is nothing to amend/)
+  }
+  const { world, ana } = await approvedShape()
+  const shapeBody = () => world.issues.get(7).artifacts.find((a) => a.versions[0].name === 'Shape').versions.at(-1).body
+  const newest = '| The list can show only unread books, newest first | no |'
+  await ana.run('draft', 'shape', '--reset')
+  writeDraft(ana.draft('shape'), SHAPE.replace('| The list can show only unread books | no |', newest))
+  await settle(ana, 'shape')
+  assert.equal((await ana.run('amend', 'shape', '--reason', 'Order matters')).code, 0)
+
+  // Review asks for a change to v2: a plain checkpoint posts v3, still against v1, with v2's reason.
+  await ana.run('draft', 'shape', '--reset')
+  writeDraft(ana.draft('shape'), readFileSync(ana.draft('shape'), 'utf8').replace('Syncing between devices.', 'Syncing between devices or accounts.'))
+  await settle(ana, 'shape')
+  const v3 = await ana.run('checkpoint', 'shape', '--json')
+  assert.equal(v3.code, 0, v3.err)
+  assert.deepEqual([ JSON.parse(v3.out).version, JSON.parse(v3.out).amend, JSON.parse(v3.out).since, JSON.parse(v3.out).reason ], [ 'v3', true, 'v1', 'Order matters' ])
+  assert.match(shapeBody(), /^<!-- factory-foreman:changed-since -->\n> \*\*Changed since v1, because\*\* Order matters\n>\n> - Changed: AC-2, section Out of scope\n/)
+
+  // amend works here too, with a new reason, and is material even for wording.
+  await ana.run('draft', 'shape', '--reset')
+  writeDraft(ana.draft('shape'), readFileSync(ana.draft('shape'), 'utf8').replace('Anyone keeping a reading list.', 'Anyone who keeps a reading list.'))
+  await settle(ana, 'shape')
+  const v4 = await ana.run('amend', 'shape', '--reason', 'Newest first, and clearer wording', '--json')
+  assert.equal(v4.code, 0, v4.err)
+  assert.deepEqual([ JSON.parse(v4.out).version, JSON.parse(v4.out).minor ], [ 'v4', false ])
+  assert.match(shapeBody(), /Changed since v1, because\*\* Newest first, and clearer wording\n>\n> - Changed: AC-2, section Who it's for, section Out of scope\n/)
+
+  // The Allow prompt names v1 and the reason.
+  const ben = developer(world, 'ben', { isTTY: true })
+  let asked = ''
+  const base = ben.ctx
+  ben.ctx = () => ({ ...base(), prompt: async (q) => { asked = q; return 'y' } })
+  assert.equal((await main([ 'approve', 'shape', 'v4' ], ben.ctx)).code, 0)
+  assert.match(asked, /Changed since v1, because Newest first, and clearer wording/)
 })
