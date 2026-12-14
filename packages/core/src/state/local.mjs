@@ -86,18 +86,26 @@ export const worktreeDraftPath = (cwd, issue, step) => join(stateDir(cwd, issue)
 export const KINDS = [ 'decision', 'rejected', 'question' ]
 
 // A decision says why it was made and what else was considered (D80): a
-// sentence or two each, never the how. One line, cut at a word near the cap.
+// sentence or two each, never the how. One line, cut at a word near the cap,
+// counted in code points so a cut never splits a character.
+export const CONTEXT = [ 'why', 'considered' ]
 export const SUMMARY_MAX = 300
 export function summary(text) {
   const flat = String(text ?? '').replace(/\s+/g, ' ').trim()
-  if (flat.length <= SUMMARY_MAX) return flat
-  const head = flat.slice(0, SUMMARY_MAX)
+  const chars = [ ...flat ]
+  if (chars.length <= SUMMARY_MAX) return flat
+  const head = chars.slice(0, SUMMARY_MAX)
   const space = head.lastIndexOf(' ')
-  return `${(space > SUMMARY_MAX / 2 ? head.slice(0, space) : head.slice(0, SUMMARY_MAX - 1)).replace(/[\s,;:.]+$/, '')}…`
+  return `${head.slice(0, space > SUMMARY_MAX / 2 ? space : SUMMARY_MAX - 1).join('').replace(/[\s,;:.]+$/, '')}…`
 }
 
+// A question carries no why and nothing considered: only decisions and rejected options do.
+export const takesContext = (kind) => kind !== 'question'
+// The why and what was considered a note of this kind keeps, summarised from raw values (anything not text is none).
+export const contextOf = (kind, values) => (takesContext(kind) ? Object.fromEntries(CONTEXT.map((f) => [ f, typeof values?.[f] === 'string' ? summary(values[f]) : '' ])) : {})
+
 // How a note's why and what was considered read wherever a person keeps, edits or drops it.
-export const noteContext = (e) => (e.kind === 'question' ? '' : ` (why: ${e.why || 'none given'}; considered: ${e.considered || 'none given'})`)
+export const noteContext = (e) => (takesContext(e.kind) ? ` (why: ${e.why || 'none given'}; considered: ${e.considered || 'none given'})` : '')
 
 // The log is append-only, so a hook and a command writing at once can't lose
 // each other's lines. Entries get a short id; keeping, editing or dropping one
@@ -130,7 +138,7 @@ export function readLog(dir, { includeDropped = false } = {}) {
       else if (item.op === 'edit') {
         // An edit changes the text, the why or what was considered; any of them keeps the note.
         const text = typeof item.text === 'string' && item.text.trim() ? item.text.trim() : null
-        const fields = [ 'why', 'considered' ].filter((f) => typeof item[f] === 'string')
+        const fields = CONTEXT.filter((f) => typeof item[f] === 'string')
         if (text) target.text = text
         for (const f of fields) target[f] = summary(item[f])
         if (text || fields.length) target.confirmed = true

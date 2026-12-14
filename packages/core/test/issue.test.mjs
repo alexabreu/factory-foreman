@@ -82,9 +82,10 @@ test('rows from before Why and Considered are upgraded once: the merge across fo
   // Nothing new: an old table that holds every row isn't rewritten just for its format.
   assert.equal(await writeDecisions(gh, 7, []), 2)
   assert.equal(a.versions.length, 1)
-  // The same note again, now with a why, is still one row: its id is there.
+  // The same note again, now with a why, is still one row: its id is there, and the row stays as it was.
   assert.equal(await writeDecisions(gh, 7, [ { date: 'd2', text: 'Lists', why: 'Fewer taps', by: '@a', step: 'Shape v2', id: 'n1' } ]), 2)
   assert.equal(a.versions.length, 1)
+  assert.doesNotMatch(a.versions.at(-1).body, /Fewer taps/)
   // A new row rewrites the table in the new format, the old rows upgraded and not repeated.
   assert.equal(await writeDecisions(gh, 7, [ { date: 'd3', text: 'New', why: 'Because', considered: 'Old way: slow', by: '@b', step: 'Design v1', id: 'n2' } ]), 3)
   const body = a.versions.at(-1).body

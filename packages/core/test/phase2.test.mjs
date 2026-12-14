@@ -395,6 +395,12 @@ test('notes: keep, edit and drop extracted entries; checkpoint waits for them; o
   assert.match(edited.out, /Edited and kept [0-9a-f]{8}: Syncing is out of scope \(why: Nobody asked for it; considered: Sync over iCloud: Apple only\)/)
   assert.match((await ana.run('note', '--edit', exportQ.id, '--why', 'x')).err, /not a question/)
   assert.match((await ana.run('note', '--keep', syncing.id, '--why', 'x')).err, /--why or --considered with --edit/)
+  // Changing only the why leaves what was considered as it was; an empty value clears a field.
+  assert.equal((await ana.run('note', '--edit', syncing.id, '--why', 'Nobody asked for it')).code, 0)
+  assert.equal(readLog(ana.dir()).find((e) => e.id === syncing.id).considered, 'Sync over iCloud: Apple only')
+  assert.equal((await ana.run('note', '--edit', sharing.id, '--considered', 'Shared lists')).code, 0)
+  assert.equal((await ana.run('note', '--edit', sharing.id, '--considered', '')).code, 0)
+  assert.deepEqual([ 'text', 'why', 'considered' ].map((f) => readLog(ana.dir()).find((e) => e.id === sharing.id)[f]), [ 'Sharing lists is for later', 'Lists are personal', '' ])
   assert.equal((await ana.run('note', '--drop', exportQ.id)).code, 0)
   assert.equal((await ana.run('note', '--keep', exportQ.id)).code, 2, 'a dropped note can\'t be kept')
   assert.equal((await ana.run('note', '--keep', 'nope')).code, 2)
@@ -469,7 +475,7 @@ test('transcripts: text from users and assistants, not tools or system lines', (
   assert.match(text, /^PERSON\| Use a select\./m)
   assert.match(text, /^AGENT\| OK, a select\./m)
   assert.doesNotMatch(text, /secret|big output/)
-  assert.deepEqual(parseExtracted('[{"kind":"question","text":" Export? ","blocking":true,"step":"x"},{"kind":"nope","text":"y"}]'), [ { kind: 'question', text: 'Export?', why: '', considered: '', step: null, blocking: true } ])
+  assert.deepEqual(parseExtracted('[{"kind":"question","text":" Export? ","blocking":true,"step":"x"},{"kind":"nope","text":"y"}]'), [ { kind: 'question', text: 'Export?', step: null, blocking: true } ])
   // What a harness puts in the user's role isn't the person.
   const injected = transcriptText([
     JSON.stringify({ type: 'response_item', payload: { role: 'user', content: [ { type: 'input_text', text: '<environment_context>\n  <cwd>/x</cwd>' } ] } }),
@@ -483,7 +489,7 @@ test('transcripts: text from users and assistants, not tools or system lines', (
 
 test('extraction asks for a short why and what was considered, and caps both at a word', () => {
   const prompt = extractionPrompt('PERSON| x')
-  assert.match(prompt, /"why": "<one sentence>", "considered": "<alternatives set aside/)
+  assert.match(prompt, /"why": "<one sentence, under 200 characters>", "considered": "<the main alternatives set aside/)
   assert.match(prompt, /"" if no reason was said/)
   assert.match(prompt, /"" if none were/)
   assert.match(prompt, /Summarise them in your own words, never quote at length/)
@@ -497,9 +503,14 @@ test('extraction asks for a short why and what was considered, and caps both at 
   assert.equal(decision.why, 'Fewer taps')
   assert.ok(decision.considered.length <= 300, decision.considered.length)
   assert.match(decision.considered, /^(word )+word…$/)
-  assert.deepEqual([ rejected.why, rejected.considered, question.why, question.considered, bare.why, bare.considered ], [ '', '', '', '', '', '' ])
+  assert.deepEqual([ rejected.why, rejected.considered, bare.why, bare.considered ], [ '', '', '', '' ])
+  assert.ok(!('why' in question) && !('considered' in question))
   // A single word longer than the cap is cut inside it.
   assert.equal(parseExtracted(JSON.stringify([ { kind: 'decision', text: 't', why: 'x'.repeat(400) } ]))[0].why, `${'x'.repeat(299)}…`)
+  // The cut counts code points, so it never splits a character in two.
+  assert.equal(parseExtracted(JSON.stringify([ { kind: 'decision', text: 't', why: '😀'.repeat(400) } ]))[0].why, `${'😀'.repeat(299)}…`)
+  assert.match(prompt, /under 200 characters/)
+  assert.match(prompt, /For a rejected item, "considered" is what was chosen instead/)
 })
 
 test('status lists open blocking questions and slices', async () => {

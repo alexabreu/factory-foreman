@@ -234,7 +234,8 @@ options and questions. Each decision and rejected option carries why it was made
 sentence or two each and capped at about 300 characters, never the how (D80). They land in the issue's local log (`.factory-foreman/<n>/log.jsonl`) unconfirmed; the person keeps, edits or
 drops each one, and can edit the why and what was considered as they edit the text. The next checkpoint posts kept
 decisions and rejected options to the Decisions artifact (`| Date | Decision | Why | Considered | By | Step |`; rows
-written before D80 are read with those two cells empty, so the merge across versions keeps one of each) and kept questions to its
+written before D80 are read with those two cells empty, so the merge across versions keeps one of each; a note already
+in the table is never written again, so a why or considered added to it later leaves its row as it was) and kept questions to its
 Changelog entry. A session with no person in it (headless, CI)
 captures nothing.
 

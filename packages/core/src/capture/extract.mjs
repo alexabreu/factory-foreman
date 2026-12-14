@@ -7,7 +7,7 @@
 // every problem is reported on stderr and the command still exits 0.
 import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
-import { KINDS, appendLog, claimCapture, newId, noPersonInLoop, readLog, readMarker, summary, writeMarker } from '../state/local.mjs'
+import { KINDS, appendLog, claimCapture, contextOf, newId, noPersonInLoop, readLog, readMarker, writeMarker } from '../state/local.mjs'
 
 // Enough for a long stretch of conversation, and well under any limit on stdin.
 const MAX_TEXT = 60_000
@@ -155,9 +155,9 @@ export const personSpoke = (text) => /^PERSON\| /m.test(text)
 export function extractionPrompt(text) {
   return `Below is part of a conversation between a person and a coding agent working on a feature. Every line starts with "PERSON| " (the person said it) or "AGENT| " (the agent said it).
 List what the PERSON decided, ruled out, or asked that must be answered, as JSON only:
-[{ "kind": "decision|rejected|question", "text": "<one sentence, self-contained>", "why": "<one sentence>", "considered": "<alternatives set aside, a few words each on why>", "step": "shape|design|null", "blocking": true|false }]
+[{ "kind": "decision|rejected|question", "text": "<one sentence, self-contained>", "why": "<one sentence, under 200 characters>", "considered": "<the main alternatives set aside, a few words each on why, under 200 characters>", "step": "shape|design|null", "blocking": true|false }]
 Only the person's own turns are sources. Use the agent's turns only to understand what the person was answering or agreeing to: a person's "yes" to an agent's proposal is the person's decision, but anything the agent proposed, did, planned or concluded that the person didn't confirm is not a decision.
-"why" is the reason the person gave or agreed to, in one sentence; "" if no reason was said. "considered" names the alternatives that were raised and set aside, with a few words on why each was; "" if none were. Summarise them in your own words, never quote at length, and leave out how the work is done. Both are "" for a question.
+"why" is the reason the person gave or agreed to, in one sentence under 200 characters; "" if no reason was said. "considered" names the main alternatives that were raised and set aside, with a few words on why each was, under 200 characters; "" if none were. For a rejected item, "considered" is what was chosen instead. Summarise them in your own words, never quote at length, and leave out how the work is done. Both are "" for a question.
 Skip routine steps and tool output. "step" is shape for what the feature must do, design for how it is built, null when unclear.
 "blocking" is true only for a question that must be answered before the work can go on.
 Reply [] when the person decided, ruled out or asked nothing.
@@ -177,8 +177,7 @@ export function parseExtracted(reply) {
   return items.filter((i) => KINDS.includes(i?.kind) && typeof i?.text === 'string' && i.text.trim()).map((i) => ({
     kind: i.kind,
     text: i.text.replace(/\s+/g, ' ').trim(),
-    why: i.kind === 'question' || typeof i.why !== 'string' ? '' : summary(i.why),
-    considered: i.kind === 'question' || typeof i.considered !== 'string' ? '' : summary(i.considered),
+    ...contextOf(i.kind, i),
     step: [ 'shape', 'design' ].includes(i.step) ? i.step : null,
     blocking: i.kind === 'question' && i.blocking === true,
   }))
@@ -263,7 +262,7 @@ async function capture(ctx, { dir, key, transcript, event }) {
     const sig = `${item.kind}\u0000${item.text.toLowerCase()}`
     if (known.has(sig)) continue
     known.add(sig)
-    const entry = { id: newId(), at: ctx.now().toISOString(), kind: item.kind, text: item.text, why: item.why, considered: item.considered, step: item.step, slice: null, author: ctx.author(), harness: ctx.harness, session: key, source: 'extracted', confirmed: false, ...(item.blocking ? { blocking: true } : {}) }
+    const entry = { id: newId(), at: ctx.now().toISOString(), kind: item.kind, text: item.text, ...contextOf(item.kind, item), step: item.step, slice: null, author: ctx.author(), harness: ctx.harness, session: key, source: 'extracted', confirmed: false, ...(item.blocking ? { blocking: true } : {}) }
     appendLog(dir, entry)
     added.push(entry)
   }
