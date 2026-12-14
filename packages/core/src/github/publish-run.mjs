@@ -10,6 +10,7 @@
 //   RUN_URL this run, for the results
 import { pathToFileURL } from 'node:url'
 import { CONFIG_FILE } from '../config/load.mjs'
+import { writeFeaturePr } from '../commands/feature.mjs'
 import { sliceMergeGate } from '../slices/merge-gate.mjs'
 import { issueBranch, sliceBranch } from '../slices/plan.mjs'
 import { createGitHub, ghRunner } from './gh.mjs'
@@ -101,32 +102,12 @@ export async function publishRun({ env, run = ghRunner({ env }), log = console.l
     return { merged: op.sha }
   }
 
-  // The feature PR (D81): the issue branch into the default branch, opened as the
-  // App, or the open one's title and body brought up to date. The CLI checked every
-  // slice is merged; the team's review merges it, never the App.
-  async function featurePr(op) {
-    const head = issueBranch(op.issue)
-    const base = await defaultBranch()
-    const pr = await github.prForBranch(head)
-    if (pr?.state === 'OPEN') {
-      if (pr.baseRefName !== base) throw new Error(`#${pr.number} is ${head} into ${pr.baseRefName}, not ${base}`)
-      await github.editPr(pr.number, { title: op.title, body: op.body })
-      return { pr: pr.number, base, opened: false }
-    }
-    if (pr?.state === 'MERGED') throw new Error(`${head} was already merged (#${pr.number})`)
-    return { pr: await github.createPr({ head, base, title: op.title, body: op.body, draft: false }), base, opened: true }
-  }
-
-  async function defaultBranch() {
-    return (await run([ 'api', `repos/${repo}`, '--jq', '.default_branch' ])).trim()
-  }
-
   // approvals.requireSecondApprover, from the target repo's config on its default
   // branch: not the issue branch, which any writer can push to. The App doesn't
   // resolve presets, so a config that extends one and doesn't set it here counts as
   // requiring a second approver. No config file refuses the merge.
   async function secondApprover() {
-    const branch = await defaultBranch()
+    const branch = await github.defaultBranch()
     let config
     try {
       const content = (await run([ 'api', `repos/${repo}/contents/${CONFIG_FILE}?ref=${encodeURIComponent(branch)}`, '--jq', '.content' ])).replace(/\s/g, '')
@@ -149,7 +130,8 @@ export async function publishRun({ env, run = ghRunner({ env }), log = console.l
       else if (op.op === 'create-artifact') result = { artifact: await github.createArtifact(op.issue, op.name, op.body, 'user') }
       else if (op.op === 'store-media') result = await storeMedia(op)
       else if (op.op === 'merge-slice') result = await mergeSlice(op)
-      else if (op.op === 'feature-pr') result = await featurePr(op)
+      // Read as the App's records, with the approval policy from the default branch (D68, D81).
+      else if (op.op === 'feature-pr') result = await writeFeaturePr(createGitHub({ repo, run, botLogin: PUBLISHER.bot }), op.issue, { requireSecondApprover: await secondApprover() })
       else await github.editArtifact(op.issue, op.artifact, op.body, 'user')
       results.push({ op: op.op, ...result })
       log(`${results.length}. ${op.op} on #${op.issue}: done`)

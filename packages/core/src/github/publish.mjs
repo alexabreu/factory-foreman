@@ -21,10 +21,11 @@
 // branch, still at that head and approved there (CI is the CLI's check), then merges it through
 // GitHub's asynchronous merge API held to that head, and waits for the result.
 //
-// The feature PR (D81): a feature-pr write names the issue; the workflow opens its
-// branch, factory-foreman/<n>, into the repo's default branch as the App, or updates
-// the title and body of the one already open. Nobody's review is skipped: the
-// team merges it.
+// The feature PR (D81): a feature-pr write names only the issue. The workflow checks,
+// as the App, that every slice of the approved Design was merged and recorded by the
+// App and that factory-foreman/<n> is at the last one's merge; it builds the title and
+// body from the issue's trusted records, then opens the branch into the default
+// branch, or updates the PR it opened before. The team's review merges it.
 //
 // One batch per command where it can be: a write whose result the command needs
 // (a new artifact's number) or any other GitHub call publishes what's queued first,
@@ -45,7 +46,8 @@ export const OPS = Object.freeze({
   'store-media': [ 'issue', 'commit', 'date', 'files' ],
   // The workflow checks the slice's approval and CI itself before it merges (D68).
   'merge-slice': [ 'issue', 'slice', 'pr', 'sha' ],
-  'feature-pr': [ 'issue', 'title', 'body' ],
+  // The workflow builds the PR from the issue's records and checks every slice is merged (D81).
+  'feature-pr': [ 'issue' ],
 })
 const MAX_MEDIA_FILES = 100
 const SHA1 = /^[0-9a-f]{40}$/
@@ -56,9 +58,8 @@ export const mediaMessage = (n) => `factory-foreman media for #${n}`
 export const MAX_OPS = 50
 // How long a command waits for one publish run, queued time included.
 const WATCH_TIMEOUT = 15 * 60_000
-// GitHub's limit on an issue body or comment (a PR's too), and on a PR's title. Artifacts take longer documents.
+// GitHub's limit on an issue body or comment (a PR's too). Artifacts take longer documents.
 export const MAX_BODY = 65_536
-const MAX_TITLE = 256
 const MAX_ARTIFACT = 1_000_000
 export const REPO = /^[\w.-]+\/[\w.-]+$/
 export const BATCH_REF = /^refs\/factory-foreman\/publish\/([a-z0-9-]{8,64})\/batch$/
@@ -93,7 +94,7 @@ export function checkBatch(batch, repo) {
         : k === 'commit' || k === 'sha' ? typeof v === 'string' && SHA1.test(v)
           : k === 'date' ? typeof v === 'string' && DATE.test(v)
             : k === 'files' ? checkMediaFiles(v)
-              : typeof v === 'string' && v.length > 0 && v.length <= (k === 'name' ? 100 : k === 'title' ? MAX_TITLE : op.op.endsWith('artifact') ? MAX_ARTIFACT : MAX_BODY)
+              : typeof v === 'string' && v.length > 0 && v.length <= (k === 'name' ? 100 : op.op.endsWith('artifact') ? MAX_ARTIFACT : MAX_BODY)
       if (!ok) throw new Error(`Write ${i + 1} (${op.op}) has a bad ${k}.`)
     }
   })

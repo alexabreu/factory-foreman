@@ -70,8 +70,12 @@ async function configAt(ctx, sha) {
 
 // The approved Shape and Design a slice pins, checked to belong together. A
 // minor amendment keeps its version's approval, so pins use the approved vN.
-export async function approvedPair(ctx, github, n) {
-  const state = await loadIssue(github, n, ctx.config().approvals)
+async function approvedPair(ctx, github, n) {
+  return pairFrom(await loadIssue(github, n, ctx.config().approvals), n)
+}
+
+// The same, from an issue already loaded.
+export function pairFrom(state, n) {
   const shapeBody = approvedBody(state.steps.shape)
   const designBody = approvedBody(state.steps.design)
   if (!shapeBody || !designBody) throw new Refusal(`Slices need an approved Shape and Design on #${n}${shapeBody ? '' : ' (Shape isn\'t approved)'}${designBody ? '' : ' (Design isn\'t approved)'}.`)
@@ -97,7 +101,7 @@ export async function approvedPair(ctx, github, n) {
 const isStale = (slice, pinned) => slice.pinned.shape.version !== pinned.shape.version || slice.pinned.design.version !== pinned.design.version
 
 // Every slice of the Design, from its PR record.
-export async function allSlices(ctx, github, n, design) {
+async function allSlices(ctx, github, n, design) {
   const out = {}
   for (const s of design.slices) {
     const found = await loadSlice(ctx, github, n, s.n)
@@ -524,7 +528,7 @@ export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = n
     await postSliceRecord(github, { issue: n, slice: merged, text: `**Slice ${s} merged** at ${short(sha)} into ${slice.base.branch} (merged on GitHub; checks confirmed)${how}.` })
     const restacked = await restack(ctx, github, n, s, slice)
     await updateChecklist(ctx, github, n)
-    return withFeaturePr(ctx, github, n, s, { out: `#${slice.pr} was already merged at ${short(sha)}; recorded it.${restacked.length ? ` Slice ${restacked.join(', ')} now targets ${slice.base.branch}.` : ''}`, json: { slice: s, sha, restacked } })
+    return withFeaturePr(ctx, github, n, { out: `#${slice.pr} was already merged at ${short(sha)}; recorded it.${restacked.length ? ` Slice ${restacked.join(', ')} now targets ${slice.base.branch}.` : ''}`, json: { slice: s, sha, restacked } })
   }
   // The App merges it through the publish workflow, which checks the approval again
   // again and merges only this head (D68): never the developer's own login.
@@ -533,17 +537,17 @@ export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = n
   await postSliceRecord(github, { issue: n, slice: merged, text: `**Slice ${s} merged** at ${short(sha)} into ${slice.base.branch}${how}.` })
   const restacked = await restack(ctx, github, n, s, slice)
   await updateChecklist(ctx, github, n)
-  return withFeaturePr(ctx, github, n, s, { out: `Merged slice ${s} (#${slice.pr}) at ${short(sha)} into ${slice.base.branch}.${restacked.length ? ` Slice ${restacked.join(', ')} now targets ${slice.base.branch}.` : ''}`, json: { slice: s, sha, restacked } })
+  return withFeaturePr(ctx, github, n, { out: `Merged slice ${s} (#${slice.pr}) at ${short(sha)} into ${slice.base.branch}.${restacked.length ? ` Slice ${restacked.join(', ')} now targets ${slice.base.branch}.` : ''}`, json: { slice: s, sha, restacked } })
 }
 
-// Once the Design's last slice is merged, the factory opens the feature PR (D81).
+// Once every slice of the Design is merged, the factory opens the feature PR (D81).
 // The merge stands whatever happens there: a feature PR that doesn't open is
 // reported, with the command that opens it.
-async function withFeaturePr(ctx, github, n, s, merged) {
+async function withFeaturePr(ctx, github, n, merged) {
   // The merge's own writes publish first, so a failure there is the merge's.
   await github.flush()
   try {
-    const feature = await openFeature(ctx, github, n, { after: s })
+    const feature = await openFeature(ctx, github, n, { auto: true })
     return feature ? { out: `${merged.out}\n${feature.out}`, json: { ...merged.json, feature: feature.json } } : merged
   } catch (error) {
     return { ...merged, out: `${merged.out}\nThe feature PR didn't open: ${error.message} Once that's fixed: factory-foreman feature open` }

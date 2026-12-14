@@ -2,7 +2,9 @@
 //
 // Once every slice of the approved Design is merged into factory-foreman/<n>,
 // the App opens the feature PR from it into the repo's default branch, or
-// updates the one already open (D81). The team's normal review merges it.
+// updates the one it opened before (D81). The team's normal review merges it.
+// The publish workflow builds and checks it itself (writeFeaturePr): the batch
+// names only the issue.
 //
 // Its body is for that review: the problem, the approved Shape and Design, each
 // decision with its why and what else was considered, the before and after of
@@ -16,10 +18,13 @@ import { evidenceFolder } from '../media/media.mjs'
 import { MAX_BODY } from '../github/publish.mjs'
 import { issueBranch } from '../slices/plan.mjs'
 import { parseTableRow } from '../steps/structure.mjs'
-import { allSlices, approvedPair } from './slice.mjs'
+import { readSlice } from '../slices/state.mjs'
+import { loadIssue } from './common.mjs'
+import { pairFrom } from './slice.mjs'
 
-// One line of text: no markup that would end a list item or hide what follows.
-const line = (s) => inert(String(s ?? '')).replace(/\s+/g, ' ').trim()
+// One line of text: no markup that would end a list item or hide what follows,
+// and @mentions as code, so the PR notifies nobody.
+const line = (s) => inert(String(s ?? '')).replace(/\s+/g, ' ').trim().replace(/(^|[^\w`])@([\w-]+(?:\/[\w.-]+)?)/g, '$1`@$2`')
 
 // A Decisions row, with or without D80's Why and Considered cells. Approval rows
 // are left out: the body links the approved versions already.
@@ -73,16 +78,22 @@ export function featureBody({ n, problem, shape, design, decisions, looks, slice
   return `${out.join('\n')}\n`
 }
 
-// Opens or updates the feature PR. With `after`, only when that slice is the
-// Design's last (a merge calls it so); null otherwise.
-export async function openFeature(ctx, github, n, { after = null } = {}) {
-  const { state, shape, design } = await approvedPair(ctx, github, n)
-  if (after !== null && after !== design.slices.at(-1)?.n) return null
-  const slices = await allSlices(ctx, github, n, design)
-  const unfinished = design.slices.filter((s) => slices[s.n]?.state !== 'merged').map((s) => (slices[s.n] ? `slice ${s.n} is open (#${slices[s.n].pr})` : `slice ${s.n} isn't open yet`))
-  if (unfinished.length) throw new Refusal(`The feature isn't finished: ${unfinished.join(', ')}. The feature PR opens once every slice of the Design is merged.`)
-  const existing = await github.prForBranch(issueBranch(n))
-  if (existing?.state === 'MERGED') throw new Refusal(`The feature PR, #${existing.number}, is already merged.`)
+const short = (sha) => String(sha).slice(0, 7)
+
+// Everything the feature PR is made of, read from the issue's trusted records:
+// the approved Shape and Design, the App's slice records and iteration comments,
+// and the App's versions of the Decisions artifact. While a Design slice isn't
+// merged, only { unfinished } (what's left, in words).
+export async function featureContent(github, n, policy = {}) {
+  const state = await loadIssue(github, n, policy)
+  const { shape, design } = pairFrom(state, n)
+  const read = {}
+  for (const s of design.slices) {
+    const found = await readSlice(github, n, s.n)
+    if (found) read[s.n] = found
+  }
+  const unfinished = design.slices.filter((s) => read[s.n]?.slice.state !== 'merged').map((s) => (read[s.n] ? `slice ${s.n} is open (#${read[s.n].slice.pr})` : `slice ${s.n} isn't open yet`))
+  if (unfinished.length) return { unfinished }
 
   const decisions = []
   const artifact = (await github.artifacts(n)).filter((a) => a.name === DECISIONS).sort((a, b) => a.number - b.number)[0]
@@ -90,14 +101,14 @@ export async function openFeature(ctx, github, n, { after = null } = {}) {
     const latest = (await github.history(n, artifact.number)).versions.filter((v) => byBot(v, github.botLogin)).at(-1)
     decisions.push(...tableRows(latest?.body).map(readDecision).filter(Boolean))
   }
-  const looks = []
-  for (const c of shape.criteria.filter((x) => x.visual)) {
-    const owner = design.slices.find((s) => s.acs.includes(c.id))
-    const slice = owner && slices[owner.n]
+  const looks = shape.criteria.filter((c) => c.visual).map((c) => {
+    // A later slice that owns it again shows it as it ended up.
+    const owner = design.slices.filter((s) => s.acs.includes(c.id)).at(-1)
+    const slice = owner && read[owner.n].slice
     const iteration = slice?.iterations?.find((it) => it.head === slice.merged?.sha) ?? slice?.iterations?.at(-1)
-    const shots = iteration?.evidence ? iterationShots(await github.comments(slice.pr), { botLogin: github.botLogin, repo: github.repo, s: owner.n, iteration }) : []
-    looks.push({ id: c.id, criterion: c.criterion, slice: owner?.n ?? null, k: iteration?.k ?? null, shots: shots.filter((x) => x.ac === c.id) })
-  }
+    const shots = iterationShots(owner ? read[owner.n].comments : [], { botLogin: github.botLogin, repo: github.repo, s: owner?.n, iteration })
+    return { id: c.id, criterion: c.criterion, slice: owner?.n ?? null, k: iteration?.k ?? null, shots: shots.filter((x) => x.ac === c.id) }
+  })
   const link = (step) => {
     const cp = state.steps[step].approvedCheckpoint
     return { version: cp.version, url: cp.comment.url ?? `https://github.com/${github.repo}/issues/${n}/artifacts/${cp.artifact.number}` }
@@ -109,14 +120,65 @@ export async function openFeature(ctx, github, n, { after = null } = {}) {
     design: link('design'),
     decisions,
     looks,
-    slices: design.slices.map((s) => ({ ...s, pr: slices[s.n].pr })),
+    slices: design.slices.map((s) => ({ ...s, pr: read[s.n].slice.pr })),
   })
   if (body.length > MAX_BODY) throw new Refusal(`The feature PR's body would be ${body.length} characters, over GitHub's ${MAX_BODY}.`)
-  const title = `${line(state.issue.title).slice(0, 240)} (#${n})`
-  const result = await github.featurePr({ issue: n, title, body })
+  return { unfinished: [], title: `${line(state.issue.title).slice(0, 240)} (#${n})`, body, design, slices: Object.fromEntries(Object.entries(read).map(([ k, v ]) => [ k, v.slice ])) }
+}
+
+// The feature PR open from the issue branch, if any: refused when it's merged, into
+// another branch, or opened by anyone but the App (whose text it would overwrite).
+export async function featureTarget(github, n, base) {
+  const branch = issueBranch(n)
+  const pr = await github.prForBranch(branch)
+  if (pr?.state === 'MERGED') throw new Refusal(`The feature PR, #${pr.number}, is already merged.`)
+  if (pr?.state !== 'OPEN') return null
+  if (pr.baseRefName !== base) throw new Refusal(`#${pr.number} is ${branch} into ${pr.baseRefName}, not ${base}. Close it, or point it at ${base}, then run factory-foreman feature open again.`)
+  const { author } = await github.prMeta(pr.number)
+  if (!isBotLogin(author.login, author.type, github.botLogin)) throw new Refusal(`#${pr.number} from ${branch} was opened by @${author.login}, not the factory's App, so it isn't rewritten. Close it and run factory-foreman feature open again.`)
+  return pr.number
+}
+
+// The feature-pr write, as the publish workflow makes it as the App (D81): every
+// slice merged and recorded by the App, the issue branch at the last one's merge,
+// and the title and body built here from the records, never taken from the batch.
+export async function writeFeaturePr(github, n, policy) {
+  const content = await featureContent(github, n, policy)
+  if (content.unfinished.length) throw new Refusal(`the feature isn't finished: ${content.unfinished.join(', ')}`)
+  const branch = issueBranch(n)
+  for (const s of content.design.slices) {
+    const pr = await github.pr(content.slices[s.n].pr)
+    if (pr?.state !== 'MERGED' || pr.isCrossRepository !== false) throw new Refusal(`slice ${s.n}'s #${content.slices[s.n].pr} isn't merged from this repo`)
+  }
+  const last = content.slices[content.design.slices.at(-1).n]
+  const lastPr = await github.pr(last.pr)
+  if (lastPr.baseRefName !== branch) throw new Refusal(`the last slice's #${last.pr} was merged into ${lastPr.baseRefName}, not ${branch}`)
+  const merge = (await github.prMeta(last.pr)).mergeCommit
+  const head = await github.branchHead(branch)
+  if (!merge || head !== merge) throw new Refusal(`${branch} is at ${short(head)}, not at the merge of the last slice (#${last.pr}, ${short(merge)}); the feature PR shows only what the slices merged`)
+  const base = await github.defaultBranch()
+  const open = await featureTarget(github, n, base)
+  if (open) {
+    await github.editPr(open, { title: content.title, body: content.body })
+    return { pr: open, base, opened: false }
+  }
+  return { pr: await github.createPr({ head: branch, base, title: content.title, body: content.body, draft: false }), base, opened: true }
+}
+
+// Opens or updates the feature PR. With `auto` (after a merge), nothing while a
+// slice isn't merged; otherwise that's a refusal. The CLI checks what it can
+// first, for a plain refusal; the workflow checks it all again.
+export async function openFeature(ctx, github, n, { auto = false } = {}) {
+  const content = await featureContent(github, n, ctx.config().approvals)
+  if (content.unfinished.length) {
+    if (auto) return null
+    throw new Refusal(`The feature isn't finished: ${content.unfinished.join(', ')}. The feature PR opens once every slice of the Design is merged.`)
+  }
+  await featureTarget(github, n, await github.defaultBranch())
+  const result = await github.featurePr({ issue: n })
   return {
     out: `${result.opened ? 'Opened' : 'Updated'} the feature PR, #${result.pr}, from ${issueBranch(n)} into ${result.base}. Your repo's review merges it.`,
-    json: { ...result, title, body },
+    json: { ...result, title: content.title, body: content.body },
   }
 }
 

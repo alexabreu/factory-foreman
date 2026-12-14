@@ -142,7 +142,8 @@ your default branch. Its description is written for your team's review, short:
 - the slices, each linked to its merged PR, and "Closes #212".
 
 If the PR didn't open (the merge says why), or you want it brought up to date, the agent runs
-`factory-foreman feature open`. It refuses while any slice isn't merged.
+`factory-foreman feature open`. It refuses while any slice isn't merged, and won't rewrite a PR from the branch that
+someone else opened.
 
 Merge it through your repo's normal review, on GitHub. The agent can't merge it for you: the merge prompt refuses
 factory-foreman branches. The planned whole-feature review and its Verification artifact are in

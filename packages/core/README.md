@@ -301,17 +301,22 @@ The rules a slice is held to (tests, checks, budgets, `sharedFiles`,
 reviewers) are read from the config at the slice's base, so a slice can't
 loosen them for itself.
 
-**The feature PR** (D81). When the Design's last slice merges, the App opens
+**The feature PR** (D81). Once every slice of the Design is merged, the App opens
 a pull request from `factory-foreman/<issue>` into the repo's default branch.
 Its body: the problem (the approved Shape's first Problem paragraph), links to
 the approved Shape and Design, each decision from the Decisions artifact with
 its why and what else was considered (approval rows left out), the before and
 after screenshot of each visual criterion from the final iteration of the slice
 that owns it (the last of each side its comment shows), the slices with their
-PRs, and `Closes #<issue>`. If that doesn't happen, `feature open` does it, and
-running it again updates the open PR's title and body. It refuses while a slice
-isn't merged, or once the feature PR is merged. The App never merges it: the
-repo's own review does.
+PRs, and `Closes #<issue>`; @mentions are shown as code, so nobody is pinged.
+If that doesn't happen, `feature open` does it, and running it again updates the
+title and body of the PR the App opened. It refuses while a slice isn't merged,
+once the feature PR is merged, or when someone else opened a PR from the branch.
+The publish workflow is sent only the issue number: it checks every slice was
+merged and recorded by the App, and that the branch is at the last one's merge,
+and builds the title and body from the issue's records itself. The App never
+merges it: the repo's own review does, so require a code owner, or a review by
+someone other than the last pusher (see docs/github-app.md).
 
 **The AC gate** checks the slice's base and head out into a temporary folder
 outside the repo (through a temporary index, only reading `.git`), links the

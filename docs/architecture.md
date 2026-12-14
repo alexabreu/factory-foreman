@@ -117,11 +117,14 @@ sequenceDiagram
    `sharedFiles`) and line budget, the review is saved, the configured checks pass, the AC gate passes, every show
    script replays and every evidence provider succeeds. If CI isn't green yet when the person approves a slice, they
    merge it later with `slice merge`, with another Allow.
-5. **Feature PR.** When the Design's last slice merges, the App opens the feature PR from `factory-foreman/<n>` into
+5. **Feature PR.** Once every slice of the Design is merged, the App opens the feature PR from `factory-foreman/<n>` into
    the default branch (`src/commands/feature.mjs`, D81). Its body is for the team's review: the problem, the approved
    Shape and Design, each decision with its why and what else was considered, the before and after of each visual
    criterion from the final iteration of the slice that owns it, and the slices with their PRs. `feature open`
-   opens it, or brings it up to date, by hand; it refuses while a slice isn't merged. The team's review merges it.
+   opens it, or brings up to date the one the App opened, by hand; it refuses while a slice isn't merged. The
+   feature-pr write names only the issue: the workflow checks, as the App, that every slice was merged and recorded
+   by the App and that the branch is at the last one's merge, and builds the title and body from the issue's trusted
+   records itself. The team's review merges it.
 
 ## The AC gate
 
