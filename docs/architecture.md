@@ -230,8 +230,12 @@ approved head. The CLI still restacks the slices above with the person's login (
 
 The capture hook runs on `Stop`, `PreCompact` and `SessionEnd`. It reads only what's new in the transcript, keeps
 only the person's turns as sources (the agent's turns are context), and asks a small model for decisions, rejected
-options and questions. They land in the issue's local log (`.factory-foreman/<n>/log.jsonl`) unconfirmed; the person keeps, edits or
-drops each one. The next checkpoint posts kept decisions and rejected options to the Decisions artifact and kept questions to its
+options and questions. Each decision and rejected option carries why it was made and what else was considered, a
+sentence or two each and capped at about 300 characters, never the how (D80). They land in the issue's local log (`.factory-foreman/<n>/log.jsonl`) unconfirmed; the person keeps, edits or
+drops each one, and can edit the why and what was considered as they edit the text. The next checkpoint posts kept
+decisions and rejected options to the Decisions artifact (`| Date | Decision | Why | Considered | By | Step |`; rows
+written before D80 are read with those two cells empty, so the merge across versions keeps one of each; a note already
+in the table is never written again, so a why or considered added to it later leaves its row as it was) and kept questions to its
 Changelog entry. A session with no person in it (headless, CI)
 captures nothing.
 

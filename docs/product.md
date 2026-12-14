@@ -37,7 +37,9 @@ opinion. You settle every finding first. If the draft changes after a review, it
 to `review.maxRounds` rounds; past that, what's left is yours to settle.
 
 Each checkpoint posts to the issue as a new version, with a changelog. Decisions you make in the chat are pulled
-out as you go; you keep, edit or drop each one, and the kept ones go into a Decisions table on the issue.
+out as you go; you keep, edit or drop each one, and the kept ones go into a Decisions table on the issue. Each
+row says what was decided, why, and what else was considered, in a sentence or two each, not how. Approval rows
+leave Why and Considered empty.
 
 You approve each version, and each slice, with the harness's own permission prompt: **Allow** in Claude Code,
 **Approve** in Codex. The prompt shows what you're approving, and the approval is posted under your own GitHub

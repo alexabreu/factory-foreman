@@ -28,8 +28,8 @@ export const COMMANDS = { note, draft, wireframes, review, checkpoint, amend, ap
 
 const HELP = `factory-foreman ${version}
 
-  note "<text>" [--kind decision|rejected|question] [--blocking] [--step s] [--slice n]
-  note --keep <id> | --drop <id> | --edit <id> "<text>"
+  note "<text>" [--kind decision|rejected|question] [--why "<text>"] [--considered "<text>"] [--blocking] [--step s] [--slice n]
+  note --keep <id> | --drop <id> | --edit <id> ["<text>"] [--why "<text>"] [--considered "<text>"]
   note --extract --transcript <path> [--session <id>] [--event <name>]   (from session hooks)
   draft <shape|design> [--reset]
   wireframes design [--draft <file>]   (renders the issue's wireframes/*.html with agent-browser)

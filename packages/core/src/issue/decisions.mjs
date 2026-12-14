@@ -7,17 +7,31 @@
 // App-written version has held, plus ours, and is checked again, as the
 // Changelog is. A table left in the issue body by an older version of
 // factory-foreman is carried into the artifact the first time it's written.
+//
+// Each decision says why it was made and what else was considered (D80). Rows
+// written before that have four cells; they're read as rows with the two new
+// cells empty, so a row is the same row whichever version holds it.
 import { Refusal } from '../errors.mjs'
 import { byBot } from './records.mjs'
 import { cell, getSection } from './sections.mjs'
 
 export const DECISIONS = 'Decisions'
-const HEADER = '| Date | Decision | By | Step |\n| --- | --- | --- | --- |'
+const HEADER = '| Date | Decision | Why | Considered | By | Step |\n| --- | --- | --- | --- | --- | --- |'
 
 // A row from a note carries the note's id, hidden, so writing that note again
 // (a retry after a write that partly landed) doesn't add it twice.
 const idMark = (id) => `<!-- note:${String(id).replace(/[^\w-]/g, '')} -->`
-export const decisionRow = (r) => `| ${cell(r.date)} | ${cell(r.text)}${r.id ? ` ${idMark(r.id)}` : ''} | ${cell(r.by)} | ${cell(r.step ?? '')} |`
+export const decisionRow = (r) => `| ${cell(r.date)} | ${cell(r.text)}${r.id ? ` ${idMark(r.id)}` : ''} | ${cell(r.why ?? '')} | ${cell(r.considered ?? '')} | ${cell(r.by)} | ${cell(r.step ?? '')} |`
+
+// A four-cell row (Date, Decision, By, Step) from before D80, upgraded with
+// empty Why and Considered cells, as decisionRow writes them. Any other row
+// is left as it is, so upgrading twice changes nothing.
+export function upgradeRow(row) {
+  const cells = row.replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim())
+  if (cells.length !== 4) return row
+  const [ date, decision, by, step ] = cells
+  return `| ${date} | ${decision} |  |  | ${by} | ${step} |`
+}
 
 // Table rows (not the header or its rule) in a text, in order.
 // A table's header is the row right before its separator (|---|, |:--|, |--:|).
@@ -26,6 +40,8 @@ export function tableRows(text) {
   const lines = String(text ?? '').split('\n').map((l) => l.replace(/\s+$/, ''))
   return lines.filter((l, i) => /^\|/.test(l) && !SEPARATOR.test(l) && !SEPARATOR.test(lines[i + 1] ?? ''))
 }
+// Decision rows, every one in today's format.
+const decisionRows = (text) => tableRows(text).map(upgradeRow)
 
 export const decisionsBody = (rows) => `# Decisions\n\n${HEADER}\n${rows.join('\n')}\n`
 
@@ -33,7 +49,7 @@ export const decisionsBody = (rows) => `# Decisions\n\n${HEADER}\n${rows.join('\
 export async function writeDecisions(github, n, rows, { body = '' } = {}) {
   const fresh = rows.map((r) => ({ row: decisionRow(r), mark: r.id ? idMark(r.id) : null }))
   // Rows a body table from before this artifact existed still holds.
-  const legacy = tableRows(getSection(body, 'decisions'))
+  const legacy = decisionRows(getSection(body, 'decisions'))
   const named = async () => (await github.artifacts(n)).filter((a) => a.name === DECISIONS).map((a) => a.number).sort((a, b) => a - b)
   let numbers = await named()
   if (!numbers.length) {
@@ -50,12 +66,13 @@ export async function writeDecisions(github, n, rows, { body = '' } = {}) {
   for (let i = 0; ; i++) {
     const versions = (await github.history(n, number)).versions
     const seen = new Set()
-    for (const v of [ ...versions, ...others ].filter((v) => byBot(v, github.botLogin))) tableRows(v.body).forEach((r) => seen.add(r))
+    for (const v of [ ...versions, ...others ].filter((v) => byBot(v, github.botLogin))) decisionRows(v.body).forEach((r) => seen.add(r))
     for (const r of legacy) seen.add(r)
     const all = [ ...seen ]
     // A note already written, under any date or step, is there.
     for (const f of fresh) if (!all.includes(f.row) && !(f.mark && all.some((r) => r.includes(f.mark)))) all.push(f.row)
-    const latest = new Set(tableRows(versions.at(-1)?.body))
+    // A latest version in the old format that holds every row needs no new version.
+    const latest = new Set(decisionRows(versions.at(-1)?.body))
     if (all.every((r) => latest.has(r))) return all.length
     if (i === 3) throw new Refusal(`The ${DECISIONS} artifact on #${n} kept changing, so the new decisions aren't in it. Run the command again.`)
     await github.editArtifact(n, number, decisionsBody(all), 'app')
