@@ -14,20 +14,23 @@ import { draft } from './commands/draft.mjs'
 import { note } from './commands/note.mjs'
 import { review } from './commands/review.mjs'
 import { slice } from './commands/slice.mjs'
+import { start } from './commands/start.mjs'
 import { status } from './commands/status.mjs'
 import { wireframes } from './commands/wireframes.mjs'
 import { loadConfig } from './config/load.mjs'
 import { Refusal } from './errors.mjs'
 import { PUBLISHER, publishQueue } from './github/publish.mjs'
-import { createGitHub, ghRunner } from './github/gh.mjs'
+import { createGitHub, ghRunner, repoFromRemote } from './github/gh.mjs'
 import { detectHarness, gitCommonDir, stateDir, worktreeDraftPath } from './state/local.mjs'
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
-export const COMMANDS = { note, draft, wireframes, review, checkpoint, amend, approve, slice, status }
+export const COMMANDS = { start, note, draft, wireframes, review, checkpoint, amend, approve, slice, status }
 
 const HELP = `factory-foreman ${version}
 
+  start [<issue>]                      checks gh, the repo, the App and publishing; writes a starter config;
+                                       with an issue, cuts factory-foreman/<issue> from the default branch
   note "<text>" [--kind decision|rejected|question] [--why "<text>"] [--considered "<text>"] [--blocking] [--step s] [--slice n]
   note --keep <id> | --drop <id> | --edit <id> ["<text>"] [--why "<text>"] [--considered "<text>"]
   note --extract --transcript <path> [--session <id>] [--event <name>]   (from session hooks)
@@ -43,7 +46,7 @@ const HELP = `factory-foreman ${version}
   slice tests <n> [--save]             brief the AC tests, then freeze them
   slice review <n> | review save <n> --findings <file>
   slice iterate [<n>]                  checks, AC gate, review, show scripts, then push and tag
-  slice merge <n>                      (a person, the same way)
+  slice merge <n>                      after approve slice, once CI is green (a person, the same way); the App merges it
   slice list
   status
   verify <record.json> --transcript <session.jsonl>   match a chat approval record to its tool call
@@ -59,10 +62,7 @@ const git = (cwd, args) => {
   }
 }
 
-// owner/repo from git@github.com:owner/repo.git or https://github.com/owner/repo(.git)
-export function repoFromRemote(url) {
-  return url.match(/(?:^|@|\/\/)github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/)?.[1] ?? null
-}
+export { repoFromRemote }
 
 // The real context: the target repo in cwd, gh for GitHub, the publish workflow for the App's writes.
 export function context({ cwd = process.cwd(), env = process.env, flags = {} } = {}) {
@@ -94,6 +94,8 @@ export function context({ cwd = process.cwd(), env = process.env, flags = {} } =
     draftPath: (step) => worktreeDraftPath(cwd, issue(), step),
     author: () => git(cwd, [ 'config', 'user.name' ]) || env.USER || 'unknown',
     github,
+    // gh itself, for the read-only checks of start.
+    gh: once(() => ghRunner({ env, cwd })),
     // Publishes the App's queued writes, if the command used GitHub at all.
     flush: () => connected?.flush(),
     // Runs a command with no shell, collecting its output; stopped after `timeout` ms.
@@ -150,7 +152,7 @@ export async function main(argv, makeContext = context) {
       else failure.message += ` Publishing the App's writes queued before that failed too: ${error.message}`
     }
     if (failure) throw failure
-    return { code: 0, out: args.flags.json ? JSON.stringify(result.json, null, 2) : result.out, ...(result.err ? { err: result.err } : {}) }
+    return { code: result.code ?? 0, out: args.flags.json ? JSON.stringify(result.json, null, 2) : result.out, ...(result.err ? { err: result.err } : {}) }
   } catch (error) {
     if (error instanceof Refusal) {
       return { code: 2, err: args.flags.json ? JSON.stringify({ refused: error.message, ...error.details }, null, 2) : `Refused: ${error.message}` }

@@ -8,6 +8,12 @@ What changed for you in each version, newest first. Decision ids (D76) point to 
   Capture asks for both, `note` takes `--why` and `--considered`, and you see and can edit both when you keep,
   edit or drop a note (`note --edit <id> --why "…"`). The Decisions table gains Why and Considered columns;
   rows written before keep their place, with those cells empty.
+- `factory-foreman start [<issue>]` sets a repo up in one command: it checks gh, the GitHub remote, the App,
+  whether you can publish and agent-browser, each with what to do and a link; writes a starter
+  `factory-foreman.config.json` from `package.json` when there's none; and with an issue, cuts
+  `factory-foreman/<issue>` from the default branch. Read-only on GitHub, and safe to run again.
+- `slice iterate` and `approve slice` no longer say the person merges the slice: the App merges it after
+  `approve slice` (D68).
 - The AC gate counts a test id as already in the base only when a source or test file names it. Show scripts and
   factory-foreman's own files no longer count.
 - A test that imports a package while the repo has no `node_modules` is refused with "install them first", not as

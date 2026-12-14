@@ -95,14 +95,15 @@ There's no environment, secret or workflow to set up per repo.
 For whoever owns `alexabreu/factory-foreman`:
 
 - Protect `main` with required reviews. Anyone who can push to `main` can change the workflow that holds the key.
-- Starting a publish run needs write access to this repo, so today only its owner can publish. Letting a team
-  publish means giving them that access, or moving the publisher to an organization they belong to.
+- Starting a publish run needs write access to this repo. Colleagues publish as collaborators: the owner adds
+  each one as a collaborator on `alexabreu/factory-foreman` with write access, and they accept the invite.
+  `factory-foreman start` tells someone who can't publish yet to ask for that.
 - The App needs Contents, Issues and Pull requests read and write, and Metadata read.
 
 ## Limits
 
 - **Speed.** Each batch is one workflow run, so a checkpoint takes several minutes.
-- **Who can publish.** Only people with write access to this repo, as above.
+- **Who can publish.** Only this repo's collaborators with write access, as above.
 - **What the App doesn't do yet.** Slice branches and pull requests still go out under the person's login. The
   App merges each slice after the person's Allow (D68), reading `requireSecondApprover` from the default branch,
   so protect that branch; authoring slice and feature PRs (D31) is decided, not built.
