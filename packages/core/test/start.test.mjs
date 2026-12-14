@@ -2,7 +2,7 @@
 // overwriting, the failure messages (gh faked), and running it twice.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -224,6 +224,37 @@ test('a checkout behind GitHub takes the config from there; a branch only on ori
   assert.match(result.out, /✓ factory-foreman\/7 is made from the one on origin, for #7 "Reading list"; you're on it now\./)
   assert.equal(run(cwd, 'rev-parse', 'HEAD'), run(other, 'rev-parse', 'HEAD'))
   assert.equal(run(cwd, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/factory-foreman/7')
+})
+
+test('a config on GitHub that gets its AC tests from a preset passes, as the local one would', async () => {
+  const { dir, cwd, origin } = repo({ pkg: { name: 'app' } })
+  writeFileSync(join(cwd, '.gitignore'), 'node_modules/\n')
+  run(cwd, 'add', '.gitignore')
+  run(cwd, 'commit', '-q', '-m', 'ignore node_modules')
+  run(cwd, 'push', '-q', 'origin', 'main')
+  // Someone else pushes a config whose tests.ac comes from the team's preset.
+  const other = join(dir, 'other')
+  run(dir, 'clone', '-q', origin, other)
+  writeFileSync(join(other, 'factory-foreman.config.json'), JSON.stringify({ version: 1, extends: [ 'team-preset' ] }))
+  run(other, 'add', '.')
+  run(other, '-c', 'user.name=ben', '-c', 'user.email=ben@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'config')
+  run(other, 'push', '-q', 'origin', 'HEAD:main')
+  // Without the preset installed, it can't be resolved, so it isn't a pass.
+  const missing = await startIn(cwd, fakeGh().gh)('7')
+  assert.equal(missing.code, 2)
+  assert.match(missing.out, /✗ factory-foreman\.config\.json on main on GitHub isn't valid \(extends: can't find team-preset\/preset\.json/)
+  assert.equal(run(cwd, 'branch', '--list', 'factory-foreman/7'), '')
+  // That run wrote a starter here, with no runner to find; the one on GitHub is the config to use.
+  rmSync(join(cwd, 'factory-foreman.config.json'))
+  const preset = join(cwd, 'node_modules', 'team-preset')
+  mkdirSync(preset, { recursive: true })
+  writeFileSync(join(preset, 'package.json'), JSON.stringify({ name: 'team-preset', exports: { './preset.json': './preset.json' } }))
+  writeFileSync(join(preset, 'preset.json'), JSON.stringify({ tests: { ac: { files: [ 'e2e/**/*.e2e.ts' ], run: [ 'npx', 'playwright', 'test' ] } } }))
+  const result = await startIn(cwd, fakeGh().gh)('7')
+  assert.equal(result.code, 0, result.out)
+  assert.match(result.out, /✓ main on GitHub has a valid factory-foreman\.config\.json\./)
+  assert.match(result.out, /✓ factory-foreman\.config\.json isn't in this checkout, but main on GitHub has one/)
+  assert.match(result.out, /✓ factory-foreman\/7 is cut from main/)
 })
 
 test('a failed fetch says so and cuts nothing', async () => {

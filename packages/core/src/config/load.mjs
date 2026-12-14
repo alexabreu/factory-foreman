@@ -61,9 +61,6 @@ function readJson(file) {
   }
 }
 
-// The schema's complaints about a config, as "path: problem" strings; none means valid.
-export const schemaErrors = (value) => validate(schema, value)
-
 function checkAgainstSchema(value, label) {
   const errors = validate(schema, value)
   if (errors.length) throw new Refusal(`${label} doesn't match the config schema:\n  ${errors.join('\n  ')}`, { errors })
@@ -85,7 +82,12 @@ function loadPreset(name, root) {
 
 export function loadConfig(root, { file = join(root, CONFIG_FILE) } = {}) {
   if (!existsSync(file)) throw new Refusal(`No ${CONFIG_FILE} at ${root}. Add one (factory-foreman init writes it from phase 5).`)
-  const target = readJson(file)
+  return resolveConfig(readJson(file), root)
+}
+
+// A config already read (from the working tree or a commit), checked and merged
+// over the defaults and its presets, which resolve from root.
+export function resolveConfig(target, root) {
   checkAgainstSchema(target, CONFIG_FILE)
   let config = structuredClone(DEFAULTS)
   for (const name of target.extends ?? []) {

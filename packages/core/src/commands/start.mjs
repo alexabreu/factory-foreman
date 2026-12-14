@@ -6,7 +6,7 @@
 // asks, never overwrites a config, and safe to run again.
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONFIG_FILE, loadConfig, schemaErrors } from '../config/load.mjs'
+import { CONFIG_FILE, loadConfig, resolveConfig } from '../config/load.mjs'
 import { Refusal } from '../errors.mjs'
 import { repoFromRemote } from '../github/gh.mjs'
 import { PUBLISHER, publishQueue } from '../github/publish.mjs'
@@ -222,28 +222,27 @@ async function defaultConfig(ctx, root, branch) {
   const todo = `Commit ${CONFIG_FILE} to ${branch} and push it (or merge a PR), then run start again.`
   const shown = await git(ctx, [ 'show', `origin/${branch}:${CONFIG_FILE}` ], root)
   if (!shown.ok) return { line: fix(`${branch} on GitHub has no ${CONFIG_FILE} yet, and slices and the App's merges read it there. ${todo}`) }
+  // The same loader as the working tree's config: presets and defaults included.
   let value
-  let errors
   try {
-    value = JSON.parse(shown.out)
-    errors = schemaErrors(value)
+    value = resolveConfig(JSON.parse(shown.out), root)
   } catch (error) {
-    errors = [ `not JSON: ${error.message}` ]
+    return { line: fix(`${CONFIG_FILE} on ${branch} on GitHub isn't valid (${error instanceof SyntaxError ? `not JSON: ${error.message}` : problems(error)}). Fix it there: ${todo.replace('Commit', 'commit')}`) }
   }
-  if (errors.length) return { line: fix(`${CONFIG_FILE} on ${branch} on GitHub isn't valid (${errors.join('; ')}). Fix it there: ${todo.replace('Commit', 'commit')}`) }
+  if (acMissing(value)) return { line: fix(`${CONFIG_FILE} on ${branch} on GitHub names no AC tests: ${AC_TODO}. Fix it there: ${todo.replace('Commit', 'commit')}`), value }
   return { line: ok(`${branch} on GitHub has a valid ${CONFIG_FILE}.`), value }
 }
 
-// What uncommitted work a branch switch would carry along, apart from a config start just wrote.
-async function changes(ctx, root, { wrote }) {
+// What uncommitted work a branch switch would carry along.
+async function changes(ctx, root) {
   // Not git()'s trimmed output: a porcelain line's status starts with a space.
   const status = await ctx.exec([ 'git', 'status', '--porcelain', '--untracked-files=normal' ], { cwd: root, timeout: 120_000 })
-  return String(status.stdout).split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, '')).filter((path) => !(wrote && path === CONFIG_FILE))
+  return String(status.stdout).split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, ''))
 }
 
 // Cuts factory-foreman/<n> from the default branch, or uses the one there is,
 // and switches to it. Pushes nothing: slice open pushes it when it needs it.
-async function issue(ctx, gh, { root, repo, defaultBranch, n, wrote }) {
+async function issue(ctx, gh, { root, repo, defaultBranch, n }) {
   let info
   try {
     info = JSON.parse(await gh([ 'issue', 'view', String(n), '-R', repo, '--json', 'number,title,state' ]))
@@ -255,7 +254,7 @@ async function issue(ctx, gh, { root, repo, defaultBranch, n, wrote }) {
   const branch = issueBranch(n)
   const current = (await git(ctx, [ 'branch', '--show-current' ], root)).out
   if (current === branch) return { branch, line: ok(`You're on ${branch}, for #${n} "${info.title}".`) }
-  const dirty = await changes(ctx, root, { wrote })
+  const dirty = await changes(ctx, root)
   if (dirty.length) {
     const shown = dirty.slice(0, 5).join(', ') + (dirty.length > 5 ? ` and ${dirty.length - 5} more` : '')
     return { line: fix(`${branch} wasn't cut or switched to: you have uncommitted changes (${shown}), and they'd go along to it. Commit them on ${current || 'this branch'}, or set them aside with git stash push -u -m "before factory-foreman start ${n}", then run start again.`) }
@@ -310,7 +309,7 @@ export async function start(ctx, { positionals = [] } = {}) {
 
   let started = null
   if (n !== null) {
-    if (online && conf?.loaded && conf.line.state === 'ok' && onDefault.state === 'ok') started = await issue(ctx, gh, { root, repo: where.repo, defaultBranch: where.defaultBranch, n, wrote: conf.wrote })
+    if (online && conf?.loaded && conf.line.state === 'ok' && onDefault.state === 'ok') started = await issue(ctx, gh, { root, repo: where.repo, defaultBranch: where.defaultBranch, n })
     if (started) add('issue', started.line)
     else skip('issue', `fix the ✗ lines above, then run factory-foreman start ${n} again.`)
   }
