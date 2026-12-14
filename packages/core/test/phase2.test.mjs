@@ -396,8 +396,8 @@ test('notes: keep, edit and drop extracted entries; checkpoint waits for them; o
   assert.match((await ana.run('note', '--edit', exportQ.id, '--why', 'x')).err, /not a question/)
   assert.match((await ana.run('note', '--keep', syncing.id, '--why', 'x')).err, /--why or --considered with --edit/)
   // Changing only the why leaves what was considered as it was; an empty value clears a field.
-  assert.equal((await ana.run('note', '--edit', syncing.id, '--why', 'Nobody asked for it')).code, 0)
-  assert.equal(readLog(ana.dir()).find((e) => e.id === syncing.id).considered, 'Sync over iCloud: Apple only')
+  assert.equal((await ana.run('note', '--edit', syncing.id, '--why', 'Not this release')).code, 0)
+  assert.deepEqual([ 'why', 'considered' ].map((f) => readLog(ana.dir()).find((e) => e.id === syncing.id)[f]), [ 'Not this release', 'Sync over iCloud: Apple only' ])
   assert.equal((await ana.run('note', '--edit', sharing.id, '--considered', 'Shared lists')).code, 0)
   assert.equal((await ana.run('note', '--edit', sharing.id, '--considered', '')).code, 0)
   assert.deepEqual([ 'text', 'why', 'considered' ].map((f) => readLog(ana.dir()).find((e) => e.id === sharing.id)[f]), [ 'Sharing lists is for later', 'Lists are personal', '' ])
@@ -409,7 +409,7 @@ test('notes: keep, edit and drop extracted entries; checkpoint waits for them; o
   assert.equal(posted.code, 0, posted.err)
   // Confirmed decisions go to the Decisions artifact; the body only counts them.
   const decisions = world.issues.get(7).artifacts.find((a) => a.versions.at(-1).name === 'Decisions').versions.at(-1).body
-  assert.match(decisions, /\| Syncing is out of scope <!-- note:[0-9a-f]{8} --> \| Nobody asked for it \| Sync over iCloud: Apple only \| @ana \| Shape v1 \|/)
+  assert.match(decisions, /\| Syncing is out of scope <!-- note:[0-9a-f]{8} --> \| Not this release \| Sync over iCloud: Apple only \| @ana \| Shape v1 \|/)
   assert.match(decisions, /\| Rejected: Sharing lists is for later <!-- note:[0-9a-f]{8} --> \| Lists are personal \| {2}\| @ana \| Shape v1 \|/)
   assert.match(decisions, /Rejected: Sharing lists is for later/)
   assert.doesNotMatch(decisions, /export/)
