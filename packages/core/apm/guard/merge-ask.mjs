@@ -57,7 +57,7 @@ export function mergeDecision(payload, command, words, { env = process.env, run 
   if (/[^\x20-\x7e]/.test(command) || /[*?[\]{}~]/.test(command)) return { refuse: MERGE_SHAPE }
   const target = mergeTarget(words)
   if (!target) return { refuse: MERGE_SHAPE }
-  if (noPersonInLoop(env)) return { refuse: 'This session has no person in it to ask, so it can\'t merge; the person merges on GitHub.' }
+  if (noPersonInLoop(env)) return { refuse: 'This session has no person in it to ask, so it can\'t merge. A person merges it on GitHub; a slice merges when a person approves it with factory-foreman approve slice.' }
   const set = ELSEWHERE.filter((k) => env[k])
   if (set.length) return { refuse: `${set.join(', ')} ${set.length > 1 ? 'are' : 'is'} set, so what the prompt shows might not be what merges. Merge it on GitHub.` }
   if (!gh) return { refuse: 'The guard can\'t find gh where it\'s usually installed, so it can\'t show you the pull request. Merge it on GitHub.' }

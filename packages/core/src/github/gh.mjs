@@ -25,6 +25,11 @@ export function ghRunner({ bin = 'gh', env = process.env, cwd } = {}) {
   })
 }
 
+// owner/repo from git@github.com:owner/repo.git or https://github.com/owner/repo(.git)
+export function repoFromRemote(url) {
+  return url.match(/(?:^|@|\/\/)github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/)?.[1] ?? null
+}
+
 const json = (text) => (text.trim() ? JSON.parse(text) : null)
 
 export function createGitHub({ repo, run: gh, publish = null, botLogin }) {

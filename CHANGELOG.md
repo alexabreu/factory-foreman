@@ -8,6 +8,13 @@ What changed for you in each version, newest first. Decision ids (D76) point to 
   Capture asks for both, `note` takes `--why` and `--considered`, and you see and can edit both when you keep,
   edit or drop a note (`note --edit <id> --why "…"`). The Decisions table gains Why and Considered columns;
   rows written before keep their place, with those cells empty.
+- `factory-foreman start [<issue>]` sets a repo up in one command: it checks gh, the GitHub remote, the App,
+  whether you can publish and agent-browser, each with what to do and a link; writes a starter
+  `factory-foreman.config.json` from `package.json` when there's none; and with an issue, cuts
+  `factory-foreman/<issue>` from the default branch, once the config is pushed there and your tree is clean.
+  Read-only on GitHub, and safe to run again.
+- `slice iterate` and `approve slice` no longer say the person merges the slice: the App merges it after
+  `approve slice` (D68).
 - When the last slice merges, the App opens the feature PR into your default branch (D81): the problem, the
   approved Shape and Design, each decision with its why and what was considered, before and after screenshots
   for each visual criterion, and the slices. `factory-foreman feature open` opens or updates it by hand.

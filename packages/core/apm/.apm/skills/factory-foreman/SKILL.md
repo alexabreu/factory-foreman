@@ -9,6 +9,10 @@ A feature moves through checkpoints on its GitHub issue. You draft; the CLI chec
 and posts; a person approves. You never approve, and you never edit the issue,
 its artifacts or its records by hand: everything goes through `factory-foreman`.
 
+To start on an issue, run `factory-foreman start <n>`. It checks the setup, writes
+a starter config when there's none, and cuts `factory-foreman/<n>`. Show the
+person its checklist as it is: each ✗ says what they have to do.
+
 ## Note decisions as they happen
 
 Whenever the person decides something, rules something out, or asks something

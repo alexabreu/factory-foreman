@@ -47,7 +47,8 @@ factory-foreman's own branches still merge their own way; reviews stay yours on 
 ## Using it
 
 1. Install the [factory-foreman App](docs/github-app.md#installing-it-on-a-repo) on the repo. Publishing also needs
-   write access to this repo ([why](docs/github-app.md#running-the-publisher)).
+   write access to this repo ([why](docs/github-app.md#running-the-publisher)): ask the factory-foreman owner to add
+   you as a collaborator on `alexabreu/factory-foreman` (write access), then accept the invite.
 2. Install the factory-foreman plugin. It brings the CLI, the approve and capture hooks, the skill and the
    reviewer agents, and checks your setup when a session starts. On a Mac, double-click
    [setup/Set up factory-foreman.command](setup/Set%20up%20factory-foreman.command). It says what it will change and
@@ -64,12 +65,19 @@ factory-foreman's own branches still merge their own way; reviews stay yours on 
    `/plugin install factory-foreman --marketplace alexabreu/factory-foreman`. In Codex, install the same plugin
    from the same marketplace, trust its hooks, and copy `packages/core/codex/factory-foreman.rules` into
    `~/.codex/rules/`.
-3. Add `factory-foreman.config.json` to the repo (see [packages/core/README.md](packages/core/README.md#slices) for
-   the test and preview settings). To pin the skill and agents per repo, deploy them with
+3. Ask your agent to run `factory-foreman start` in the repo. It checks that `gh` is signed in, the repo is on
+   GitHub, the App is installed and you can publish, and that agent-browser is there, and says what to do, with a
+   link, for anything that isn't. When the repo has no `factory-foreman.config.json`, it writes one from
+   `package.json` (package manager, Vitest, Jest or Playwright, and a Vite, Next or Astro preview); it never
+   overwrites one. Read it, commit it to the default branch and push it (or merge a PR): slices and the App's
+   merges read it from the default branch on GitHub, so `start` cuts no issue branch until it's there (the
+   settings are in [packages/core/README.md](packages/core/README.md#slices)). Running it again is safe. To pin the skill and agents per repo, deploy them with
    [APM](https://github.com/microsoft/apm) from `packages/core/apm`; APM doesn't deploy the hooks, the plugin does.
 4. For wireframes and show scripts, install [agent-browser](https://github.com/vercel-labs/agent-browser).
 
-Then ask your agent to start on an issue. [packages/core/README.md](packages/core/README.md) is the full reference:
+Then ask your agent to start on an issue: `factory-foreman start <issue>` runs the same checks and cuts
+`factory-foreman/<issue>` from the default branch once the config is on it, as long as you have no uncommitted
+changes. [packages/core/README.md](packages/core/README.md) is the full reference:
 every command, the config, hooks, the AC gate, evidence and known limitations.
 
 ## Docs

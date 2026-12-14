@@ -359,7 +359,10 @@ test('slice tests --replace: a person swaps frozen tests before the build is pus
   put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
   commit(ana, 'counter', 'src/counter.mjs')
   await reviewed(ana, 1)
-  ok(await ana.run('slice', 'iterate', '1'))
+  const iterated = ok(await ana.run('slice', 'iterate', '1')).out
+  // Since D68 the App merges after approve slice: the person never merges it themselves.
+  assert.match(iterated, /Next: ask the person whether to publish slice 1\. On publish, run factory-foreman approve slice 1; their Allow approves it, and the App merges it once CI is green\.$/)
+  assert.doesNotMatch(iterated, /the person merges it/)
   assert.match((await person(...replace)).err, /has 1 iteration\(s\), so its AC tests stay as frozen/)
 })
 
@@ -529,7 +532,7 @@ test('approve slice: the PR author approves its head in their terminal, and slic
   assert.match((await anaHere.run('slice', 'merge', '1')).err, /isn't approved at its head/)
   const approved = ok(await anaHere.run('approve', 'slice', '1'))
   // With CI still running, approving doesn't merge yet.
-  assert.match(approved.out, /Approved slice 1 \(#\d+\) at [0-9a-f]{7}\. Not merged yet: CI isn't green/)
+  assert.match(approved.out, /Approved slice 1 \(#\d+\) at [0-9a-f]{7}\. Not merged yet: CI isn't green.* Once that's done, run factory-foreman slice merge 1; the person's Allow has the App merge it\./)
   const posted = pr1.comments.at(-1)
   assert.equal(posted.login, 'ana')
   assert.equal(JSON.parse(posted.body.match(/record (\{.*\}) -->/)[1]).via, 'terminal')
@@ -644,7 +647,7 @@ test('chat approval: the hook\'s describe run writes a one-shot ticket; the allo
   // The describe run checks everything, writes a ticket, and says what would happen.
   const described = ok(await hook.run('approve', 'slice', '1', '--ask-ticket', 'toolu_1'))
   const { summary, nonce } = JSON.parse(described.out)
-  assert.match(summary, /Slice 1 of #7: #\d+ at [0-9a-f]{7}, iteration 1, CI green .*merges it into factory-foreman\/7/)
+  assert.match(summary, /Slice 1 of #7: #\d+ at [0-9a-f]{7}, iteration 1, CI green .*has the App merge it into factory-foreman\/7/)
   assert.match(nonce, /^[a-f0-9]{32}$/)
   // The ticket keeps the words the hooks read from the command, so a Codex PermissionRequest can find it.
   assert.deepEqual(JSON.parse(readFileSync(join(asks, `${nonce}.json`), 'utf8')).argv, plain('factory-foreman approve slice 1', lex))

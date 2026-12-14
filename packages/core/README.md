@@ -17,6 +17,7 @@ the hooks, the skill and the reviewer agents:
 
 | Command | What it does |
 | --- | --- |
+| `start [<issue>]` | Checks gh, the GitHub remote, the App, publishing and agent-browser, each with what to do; writes a starter `factory-foreman.config.json` from `package.json` when there's none (never overwrites); with an issue, once the default branch on GitHub has a valid config and the tree is clean, cuts `factory-foreman/<issue>` from it, or switches to the one there is, and pushes nothing. Exits 2 while a check fails |
 | `note "<text>" [--kind decision\|rejected\|question] [--why "<text>"] [--considered "<text>"] [--blocking] [--step s] [--slice n]` | Logs a decision in your private log for the issue, with why it was made and what else was considered |
 | `note --keep <id>` / `--edit <id> ["<text>"] [--why "<text>"] [--considered "<text>"]` / `--drop <id>` | Confirms, rewrites or discards a note extracted from a session |
 | `note --extract --transcript <path> [--session <id>] [--event <name>]` | Extracts notes from a session transcript (run by the session hooks) |
@@ -31,8 +32,8 @@ the hooks, the skill and the reviewer agents:
 | `slice tests <n> [--save]` | Briefs the test-verification-engineer, then freezes the AC tests and show scripts it committed |
 | `slice review <n>` / `slice review save <n> --findings <file>` | Code review of the slice's head commit, settled like Shape and Design reviews |
 | `slice iterate [<n>]` | Light checks, the AC gate, the saved review and the show scripts; then pushes, tags and posts the iteration |
-| `approve slice <n>` | A person approves the slice PR's head (they can't on GitHub if they opened it) and it merges once CI is green |
-| `slice merge <n>` | A person merges the slice once its PR is approved at the head and CI is green |
+| `approve slice <n>` | A person approves the slice PR's head (they can't on GitHub if they opened it), and the App merges it once CI is green |
+| `slice merge <n>` | When CI went green after the approval: a person confirms, and the App merges the slice at its approved head |
 | `slice list` | Each slice: state, PR, owner, iterations and pinned versions |
 | `feature open` | Once every slice is merged, the App opens the feature PR into the default branch, or updates it (the last slice's merge does this itself) |
 | `status` | Each step's latest and approved version, open blocking questions, and slices (stale ones flagged) |

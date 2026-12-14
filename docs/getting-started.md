@@ -38,9 +38,22 @@ flowchart TB
 
 ## 1. Start on the issue
 
-Tell the agent which issue: "Work on issue 212 with factory-foreman." Work on a branch named `factory-foreman/212`,
-made from your default branch; the agent can make it. The commands read the issue number from that branch, and the
-slices stack on it.
+Tell the agent which issue: "Work on issue 212 with factory-foreman." It runs `factory-foreman start 212`, which
+prints one checklist:
+
+- `gh` is signed in, the repo is on GitHub, the App is installed (it can confirm that only once the App has
+  published to the repo), you can publish, and agent-browser is there. Each ✗ says what to do, with a link. If you
+  can't publish yet, ask the factory-foreman owner to add you as a collaborator on `alexabreu/factory-foreman`
+  (write access), then accept the invite.
+- `factory-foreman.config.json`: written from `package.json` when the repo has none, never overwritten. It needs
+  your acceptance tests (`tests.ac`); a ✗ says so when it couldn't tell them.
+- The config on your default branch on GitHub. Slices and the App's merges read it there, so until it's there
+  you see ✗ "commit factory-foreman.config.json to main and push it (or merge a PR), then run start again".
+- The branch `factory-foreman/212`, cut from your default branch on GitHub (or the one there already, locally or
+  on GitHub), and checked out. With uncommitted changes it stops and says what to commit or set aside, so nothing
+  of yours goes along. Nothing is pushed. The commands read the issue number from that branch, and the slices stack on it.
+
+It ends with the next step: draft the Shape. Running it again is safe.
 
 ## 2. Shape
 

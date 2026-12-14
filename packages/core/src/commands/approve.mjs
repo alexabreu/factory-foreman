@@ -103,7 +103,7 @@ async function approveSlice(ctx, which, { flags, argv }) {
   if (!WRITE.has(await github.permission(approver))) throw new Refusal(`@${approver} needs write access to ${github.repo} to approve.`)
   const checks = await github.checksAt(sha)
   const ci = ciSummary(checks)
-  const summary = `Slice ${k} of #${n}: #${slice.pr} at ${short(sha)}, iteration ${iteration.k ?? slice.iterations.indexOf(iteration) + 1}, ${ci}. Read its diff and evidence first. Approving also merges it into ${slice.base.branch} once CI is green.`
+  const summary = `Slice ${k} of #${n}: #${slice.pr} at ${short(sha)}, iteration ${iteration.k ?? slice.iterations.indexOf(iteration) + 1}, ${ci}. Read its diff and evidence first. Approving also has the App merge it into ${slice.base.branch} once CI is green.`
   const how = await confirm(ctx, { flags, argv, bind: `slice-approval:${github.repo}:${n}:${k}:${slice.pr}:${sha}:${slice.base.branch}:${approver}`, summary, question: `Approve slice ${k} at ${short(sha)} as @${approver}?`, no: 'Not approved.' })
   if (how.describe) return how.describe
   // A push while the person was reading moves the head: approve what they saw only.
@@ -116,7 +116,7 @@ async function approveSlice(ctx, which, { flags, argv }) {
     ready = await mergeChecks(ctx, github, n, k, { approved: { login: approver, head: sha } })
   } catch (error) {
     if (!(error instanceof Refusal)) throw error
-    return { out: `Approved slice ${k} (#${slice.pr}) at ${short(sha)}. Not merged yet: ${error.message} Once that's done, merge it (factory-foreman slice merge ${k}).`, json: { ...record, merged: false } }
+    return { out: `Approved slice ${k} (#${slice.pr}) at ${short(sha)}. Not merged yet: ${error.message} Once that's done, run factory-foreman slice merge ${k}; the person's Allow has the App merge it.`, json: { ...record, merged: false } }
   }
   if (ready.sha !== sha) return { out: `Approved slice ${k} (#${slice.pr}) at ${short(sha)}, but its head moved; not merged.`, json: { ...record, merged: false } }
   const merged = await finishMerge(ctx, github, n, k, ready, how.via)
