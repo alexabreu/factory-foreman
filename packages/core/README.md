@@ -17,8 +17,8 @@ the hooks, the skill and the reviewer agents:
 
 | Command | What it does |
 | --- | --- |
-| `note "<text>" [--kind decision\|rejected\|question] [--blocking] [--step s] [--slice n]` | Logs a decision in your private log for the issue |
-| `note --keep <id>` / `--edit <id> "<text>"` / `--drop <id>` | Confirms, rewrites or discards a note extracted from a session |
+| `note "<text>" [--kind decision\|rejected\|question] [--why "<text>"] [--considered "<text>"] [--blocking] [--step s] [--slice n]` | Logs a decision in your private log for the issue, with why it was made and what else was considered |
+| `note --keep <id>` / `--edit <id> ["<text>"] [--why "<text>"] [--considered "<text>"]` / `--drop <id>` | Confirms, rewrites or discards a note extracted from a session |
 | `note --extract --transcript <path> [--session <id>] [--event <name>]` | Extracts notes from a session transcript (run by the session hooks) |
 | `draft <shape\|design> [--reset]` | Prints the drafting brief and writes the draft file |
 | `wireframes design` | Renders each wireframe page to PNG with agent-browser, makes pages and images one local commit by the App, and links them in the draft at that commit; the App publishes it with the Design |
@@ -44,10 +44,11 @@ and says what is missing; any other error exits with code 1.
 
 Factory output (the Shape, Design, Changelog and Decisions artifacts, the
 records, the issue body) posts as the factory's GitHub App. Decisions live only
-in the Decisions artifact, a table with a version per checkpoint and approval;
+in the Decisions artifact, a table (`| Date | Decision | Why | Considered | By | Step |`) with a version per checkpoint and approval;
 the issue body just counts them and points there, and each Changelog entry says
 how many decisions its version added. A Decisions table an older version left in
-the body moves into the artifact the first time it's written. Approvals post under the approver's own
+the body moves into the artifact the first time it's written. Rows written before the Why and
+Considered columns are read with those cells empty, and rewritten that way the next time a row is added. Approvals post under the approver's own
 `gh` login, so a person's login only carries their own words, and an approval
 counts only when it comes from the person it names and they have write access.
 
@@ -113,7 +114,8 @@ APM deploys one hook file to Claude Code, Codex and VS Code / Copilot:
 - **Capture** (`PreCompact`, `SessionEnd`, `Stop`): on a `factory-foreman/<n>`
   branch, hands the transcript to `note --extract` in the background. It reads only what is new, asks a small
   model (`capture.claude`, or `capture.codex` under Codex) for decisions,
-  rejected options and questions, and logs them unconfirmed. `Stop` waits until
+  rejected options and questions, each decision with a short why and what
+  else was considered (about 300 characters at most, D80), and logs them unconfirmed. `Stop` waits until
   `capture.minChars` of new text. It never blocks or fails a session.
   Only what the person says is extracted (the agent's turns are context, and
   text a harness injects isn't the person); a stretch with nothing from the

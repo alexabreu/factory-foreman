@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { byBot, hash, nextVersion, parseRecords, recordComment, stepState, trustedRecords } from '../src/issue/records.mjs'
 import { addChangelogLine, getSection, inert, setSection, updateBody, withDecisionsLine } from '../src/issue/sections.mjs'
-import { decisionRow, tableRows, writeDecisions } from '../src/issue/decisions.mjs'
+import { decisionRow, tableRows, upgradeRow, writeDecisions } from '../src/issue/decisions.mjs'
 import { fakeGitHub } from './fixtures/github.mjs'
 import { statusLine } from '../src/issue/status.mjs'
 
@@ -22,7 +22,8 @@ test('sections keep the person\'s text and sit in a fixed order', () => {
 })
 
 test('decision rows escape pipes and newlines; the body only counts them', () => {
-  assert.equal(decisionRow({ date: 'd', text: 'a | b\nc', by: '@x', step: 'Shape v1' }), '| d | a \\| b c | @x | Shape v1 |')
+  assert.equal(decisionRow({ date: 'd', text: 'a | b\nc', by: '@x', step: 'Shape v1' }), '| d | a \\| b c |  |  | @x | Shape v1 |')
+  assert.equal(decisionRow({ date: 'd', text: 'Lists', why: 'Fewer taps | less to learn', considered: 'Tabs: <hidden> on small screens', by: '@x', step: 'Shape v1', id: 'n1' }), '| d | Lists <!-- note:n1 --> | Fewer taps \\| less to learn | Tabs: &lt;hidden> on small screens | @x | Shape v1 |')
   assert.equal(getSection(withDecisionsLine('', 1), 'decisions'), '## Decisions\n\n1 decision so far: see the Decisions artifact on this issue.')
   assert.equal(withDecisionsLine('x', 0), 'x')
 })
@@ -38,7 +39,7 @@ test('the Decisions artifact keeps every row any App version held, and takes ove
   const a = world.issues.get(7).artifacts[0]
   a.versions.push({ version: a.versions.length + 1, name: 'Decisions', body: '# Decisions\n\n| Date | Decision | By | Step |\n| --- | --- | --- | --- |\n| d2 | Second | @a | Design v1 |', createdAt: 'x', actor: { login: 'mallory' } })
   assert.equal(await writeDecisions(gh, 7, []), 3)
-  assert.deepEqual(tableRows(a.versions.at(-1).body), [ '| d0 | Old one | @x | Shape v1 |', '| d1 | First | @a | Shape v2 |', '| d2 | Second | @a | Design v1 |' ])
+  assert.deepEqual(tableRows(a.versions.at(-1).body), [ '| d0 | Old one |  |  | @x | Shape v1 |', '| d1 | First |  |  | @a | Shape v2 |', '| d2 | Second |  |  | @a | Design v1 |' ])
   assert.equal(world.issues.get(7).artifacts.length, 1)
 })
 
@@ -50,7 +51,7 @@ test('a decision written again (a retry after a write that partly landed) is one
   assert.equal(await writeDecisions(gh, 7, [ { date: 'd2', text: 'Use a | pipe', by: '@a', step: 'Shape v2', id: 'n1' } ]), 1)
   // The same words decided again later, as another note, are another row.
   assert.equal(await writeDecisions(gh, 7, [ { date: 'd3', text: 'Use a | pipe', by: '@a', step: 'Design v1', id: 'n2' } ]), 2)
-  assert.match(tableRows(world.issues.get(7).artifacts[0].versions.at(-1).body)[0], /^\| d1 \| Use a \\\| pipe <!-- note:n1 --> \| @a \| Shape v1 \|$/)
+  assert.match(tableRows(world.issues.get(7).artifacts[0].versions.at(-1).body)[0], /^\| d1 \| Use a \\\| pipe <!-- note:n1 --> \| {2}\| {2}\| @a \| Shape v1 \|$/)
   assert.deepEqual(tableRows('| A | B |\n|---|---\n| x | y |'), [ '| x | y |' ])
 })
 
@@ -61,7 +62,42 @@ test("two Decisions artifacts from a race: the first is the one, and the other's
   await gh.createArtifact(7, 'Decisions', '# Decisions\n\n| Date | Decision | By | Step |\n| :-- | :--: | --: | --- |\n| a | One | @x | Shape v1 |', 'app')
   await gh.createArtifact(7, 'Decisions', '# Decisions\n\n| When | What | Who | Where |\n|---|---|---|---|\n| b | Two | @y | Shape v1 |', 'app')
   assert.equal(await writeDecisions(gh, 7, [ { date: 'c', text: 'Three', by: '@z', step: 'Design v1' } ]), 3)
-  assert.deepEqual(tableRows(world.issues.get(7).artifacts[0].versions.at(-1).body), [ '| a | One | @x | Shape v1 |', '| b | Two | @y | Shape v1 |', '| c | Three | @z | Design v1 |' ])
+  assert.deepEqual(tableRows(world.issues.get(7).artifacts[0].versions.at(-1).body), [ '| a | One |  |  | @x | Shape v1 |', '| b | Two |  |  | @y | Shape v1 |', '| c | Three |  |  | @z | Design v1 |' ])
+})
+
+test('rows from before Why and Considered are upgraded once: the merge across formats keeps one of each, by text or by note id', async () => {
+  // Upgrading gives what decisionRow writes, and upgrading again changes nothing.
+  assert.equal(upgradeRow('|d|Use a \\| pipe|@x|Shape v1|'), decisionRow({ date: 'd', text: 'Use a | pipe', by: '@x', step: 'Shape v1' }))
+  const six = decisionRow({ date: 'd', text: 'A', why: 'B', considered: 'C', by: '@x', step: 'S' })
+  assert.equal(upgradeRow(six), six)
+  assert.equal(upgradeRow(upgradeRow('| d | A | @x | S |')), upgradeRow('| d | A | @x | S |'))
+  assert.equal(upgradeRow('| a | b | c |'), '| a | b | c |')
+
+  const world = fakeGitHub()
+  world.addIssue(7, '')
+  const gh = world.as('ana')
+  // An artifact written before D80: one plain row and one from a note.
+  await gh.createArtifact(7, 'Decisions', '# Decisions\n\n| Date | Decision | By | Step |\n| --- | --- | --- | --- |\n| d0 | Old one | @x | Shape v1 |\n| d1 | Lists <!-- note:n1 --> | @a | Shape v1 |', 'app')
+  const a = world.issues.get(7).artifacts[0]
+  // Nothing new: an old table that holds every row isn't rewritten just for its format.
+  assert.equal(await writeDecisions(gh, 7, []), 2)
+  assert.equal(a.versions.length, 1)
+  // The same note again, now with a why, is still one row: its id is there.
+  assert.equal(await writeDecisions(gh, 7, [ { date: 'd2', text: 'Lists', why: 'Fewer taps', by: '@a', step: 'Shape v2', id: 'n1' } ]), 2)
+  assert.equal(a.versions.length, 1)
+  // A new row rewrites the table in the new format, the old rows upgraded and not repeated.
+  assert.equal(await writeDecisions(gh, 7, [ { date: 'd3', text: 'New', why: 'Because', considered: 'Old way: slow', by: '@b', step: 'Design v1', id: 'n2' } ]), 3)
+  const body = a.versions.at(-1).body
+  assert.match(body, /^# Decisions\n\n\| Date \| Decision \| Why \| Considered \| By \| Step \|\n\| --- \| --- \| --- \| --- \| --- \| --- \|\n/)
+  assert.deepEqual(tableRows(body), [ '| d0 | Old one |  |  | @x | Shape v1 |', '| d1 | Lists <!-- note:n1 --> |  |  | @a | Shape v1 |', '| d3 | New <!-- note:n2 --> | Because | Old way: slow | @b | Design v1 |' ])
+  // Old and new versions together still merge to three, and nothing new is written.
+  const versions = a.versions.length
+  assert.equal(await writeDecisions(gh, 7, [ { date: 'd4', text: 'New', by: '@b', step: 'Design v2', id: 'n2' } ]), 3)
+  assert.equal(a.versions.length, versions)
+  // A pre-D80 body table joins the same way.
+  const old = setSection('', 'decisions', '## Decisions\n\n| Date | Decision | By | Step |\n| --- | --- | --- | --- |\n| d0 | Old one | @x | Shape v1 |')
+  assert.equal(await writeDecisions(gh, 7, [], { body: old }), 3)
+  assert.equal(a.versions.length, versions)
 })
 
 test('a record survives a "--" in its text and round-trips', () => {

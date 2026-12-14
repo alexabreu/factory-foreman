@@ -85,6 +85,20 @@ export const worktreeDraftPath = (cwd, issue, step) => join(stateDir(cwd, issue)
 
 export const KINDS = [ 'decision', 'rejected', 'question' ]
 
+// A decision says why it was made and what else was considered (D80): a
+// sentence or two each, never the how. One line, cut at a word near the cap.
+export const SUMMARY_MAX = 300
+export function summary(text) {
+  const flat = String(text ?? '').replace(/\s+/g, ' ').trim()
+  if (flat.length <= SUMMARY_MAX) return flat
+  const head = flat.slice(0, SUMMARY_MAX)
+  const space = head.lastIndexOf(' ')
+  return `${(space > SUMMARY_MAX / 2 ? head.slice(0, space) : head.slice(0, SUMMARY_MAX - 1)).replace(/[\s,;:.]+$/, '')}…`
+}
+
+// How a note's why and what was considered read wherever a person keeps, edits or drops it.
+export const noteContext = (e) => (e.kind === 'question' ? '' : ` (why: ${e.why || 'none given'}; considered: ${e.considered || 'none given'})`)
+
 // The log is append-only, so a hook and a command writing at once can't lose
 // each other's lines. Entries get a short id; keeping, editing or dropping one
 // appends an op ({ "op": "keep", "id": … }) that readLog applies in order.
@@ -113,7 +127,14 @@ export function readLog(dir, { includeDropped = false } = {}) {
       if (!target) continue
       if (item.op === 'keep') target.confirmed = true
       else if (item.op === 'drop') target.dropped = true
-      else if (item.op === 'edit' && typeof item.text === 'string' && item.text.trim()) { target.text = item.text.trim(); target.confirmed = true }
+      else if (item.op === 'edit') {
+        // An edit changes the text, the why or what was considered; any of them keeps the note.
+        const text = typeof item.text === 'string' && item.text.trim() ? item.text.trim() : null
+        const fields = [ 'why', 'considered' ].filter((f) => typeof item[f] === 'string')
+        if (text) target.text = text
+        for (const f of fields) target[f] = summary(item[f])
+        if (text || fields.length) target.confirmed = true
+      }
       // Left for the person by a checkpoint, then posted by a later one.
       else if (item.op === 'defer') target.deferred = true
       else if (item.op === 'posted') target.posted = true

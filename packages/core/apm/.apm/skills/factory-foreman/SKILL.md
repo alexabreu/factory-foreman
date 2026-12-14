@@ -15,25 +15,30 @@ Whenever the person decides something, rules something out, or asks something
 that has to be answered before you can go on, note it at once, in one sentence:
 
 ```sh
-factory-foreman note "Syncing between devices is out of scope" --step shape
+factory-foreman note "Syncing between devices is out of scope" --step shape \
+  --why "Nobody asked for it, and it doubles the testing" --considered "iCloud sync: Apple only"
 factory-foreman note "Rejected a modal: the list must stay visible" --kind rejected --step design
 factory-foreman note "Can titles repeat?" --kind question --blocking --step shape
 ```
 
 Notes are the "how we got here" for the next version, and decisions become rows
-in the issue's Decisions artifact. Note the decision, not the conversation. Never
-put secrets, tokens or personal data in a note.
+in the issue's Decisions artifact. Note the decision, not the conversation:
+`--why` is the reason the person gave or agreed to, `--considered` the
+alternatives set aside and why, a sentence each, never the how and never a link
+to the chat. Leave either out when nothing was said. Never put secrets, tokens
+or personal data in a note.
 
 The session hooks also extract notes from the conversation as it goes (when
 enough has been said, and when the session is compacted or ends), on a
 `factory-foreman/<n>` branch. Those are guesses until the person confirms them:
 `draft` lists them as unconfirmed with an id, and checkpoint refuses while any
-logged since the step's latest version are left. Show each one to the person
-and run what they choose:
+logged since the step's latest version are left. Show each one to the person,
+with its why and what was considered, and run what they choose:
 
 ```sh
 factory-foreman note --keep 3f9a1c2e
 factory-foreman note --edit 3f9a1c2e "Sharing lists is for a later issue"
+factory-foreman note --edit 3f9a1c2e --why "Lists are personal for now" --considered ""
 factory-foreman note --drop 3f9a1c2e
 ```
 

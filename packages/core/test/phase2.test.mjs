@@ -11,7 +11,7 @@ import { getSection } from '../src/issue/sections.mjs'
 import { CONFIG_FILE, DEFAULTS, loadConfig } from '../src/config/load.mjs'
 import { isBotLogin, nextMinor, nextVersion, parseLabel, parseRecords, stepState, trustedRecords } from '../src/issue/records.mjs'
 import { checkSettlements, parseFindings, reviewersFor, secondOpinionCommand } from '../src/review/briefs.mjs'
-import { parseExtracted, transcriptText } from '../src/capture/extract.mjs'
+import { extractionPrompt, parseExtracted, transcriptText } from '../src/capture/extract.mjs'
 import { detectHarness, readLog, stateDir, worktreeDraftPath } from '../src/state/local.mjs'
 import { parseDraft, structuralBlocks } from '../src/steps/structure.mjs'
 import { fakeGitHub } from './fixtures/github.mjs'
@@ -367,7 +367,7 @@ test('notes: keep, edit and drop extracted entries; checkpoint waits for them; o
     JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [ { type: 'text', text: 'Agreed: syncing is out.' }, { type: 'tool_use', name: 'Bash', input: { command: 'ls' } } ] } }),
     '',
   ].join('\n'))
-  const extracted = [ { kind: 'decision', text: 'Syncing is out of scope', step: 'shape' }, { kind: 'rejected', text: 'Sharing lists', step: 'shape' }, { kind: 'question', text: 'Do we need export?', step: null, blocking: true } ]
+  const extracted = [ { kind: 'decision', text: 'Syncing is out of scope', step: 'shape' }, { kind: 'rejected', text: 'Sharing lists', why: 'Lists are personal', step: 'shape' }, { kind: 'question', text: 'Do we need export?', step: null, blocking: true } ]
   const capturer = developer(world, 'ana', { exec: () => ({ code: 0, stdout: JSON.stringify(extracted), stderr: '' }) })
   // Same clone, so the same log.
   capturer.cwd = ana.cwd
@@ -378,14 +378,23 @@ test('notes: keep, edit and drop extracted entries; checkpoint waits for them; o
   assert.ok(log.every((e) => e.source === 'extracted' && e.confirmed === false && /^[0-9a-f]{8}$/.test(e.id)))
 
   const draft = await ana.run('draft', 'shape')
-  assert.match(draft.out, /unconfirmed: note --keep, --edit or --drop\] [0-9a-f]{8}: Syncing is out of scope/)
+  assert.match(draft.out, /unconfirmed: note --keep, --edit or --drop\] [0-9a-f]{8}: Syncing is out of scope \(why: none given; considered: none given\)/)
   const waiting = await ana.run('checkpoint', 'shape')
   assert.equal(waiting.code, 2)
   assert.match(waiting.err, /3 extracted note\(s\) since the start aren't confirmed/)
+  // What the person keeps, edits or drops shows the why and what was considered; a question has neither.
+  assert.match(waiting.err, /\[rejected\] Sharing lists \(why: Lists are personal; considered: none given\)/)
+  assert.doesNotMatch(waiting.err, /Do we need export\? \(why/)
 
   const [ syncing, sharing, exportQ ] = log
   assert.equal((await ana.run('note', '--keep', syncing.id)).code, 0)
   assert.equal((await ana.run('note', '--edit', sharing.id, 'Sharing lists is for later')).code, 0)
+  // The why and what was considered are edited the way the text is.
+  const edited = await ana.run('note', '--edit', syncing.id, '--why', 'Nobody asked for it', '--considered', 'Sync over iCloud: Apple only')
+  assert.equal(edited.code, 0, edited.err)
+  assert.match(edited.out, /Edited and kept [0-9a-f]{8}: Syncing is out of scope \(why: Nobody asked for it; considered: Sync over iCloud: Apple only\)/)
+  assert.match((await ana.run('note', '--edit', exportQ.id, '--why', 'x')).err, /not a question/)
+  assert.match((await ana.run('note', '--keep', syncing.id, '--why', 'x')).err, /--why or --considered with --edit/)
   assert.equal((await ana.run('note', '--drop', exportQ.id)).code, 0)
   assert.equal((await ana.run('note', '--keep', exportQ.id)).code, 2, 'a dropped note can\'t be kept')
   assert.equal((await ana.run('note', '--keep', 'nope')).code, 2)
@@ -394,7 +403,8 @@ test('notes: keep, edit and drop extracted entries; checkpoint waits for them; o
   assert.equal(posted.code, 0, posted.err)
   // Confirmed decisions go to the Decisions artifact; the body only counts them.
   const decisions = world.issues.get(7).artifacts.find((a) => a.versions.at(-1).name === 'Decisions').versions.at(-1).body
-  assert.match(decisions, /Syncing is out of scope/)
+  assert.match(decisions, /\| Syncing is out of scope <!-- note:[0-9a-f]{8} --> \| Nobody asked for it \| Sync over iCloud: Apple only \| @ana \| Shape v1 \|/)
+  assert.match(decisions, /\| Rejected: Sharing lists is for later <!-- note:[0-9a-f]{8} --> \| Lists are personal \| {2}\| @ana \| Shape v1 \|/)
   assert.match(decisions, /Rejected: Sharing lists is for later/)
   assert.doesNotMatch(decisions, /export/)
   assert.match(getSection(world.issues.get(7).body, 'decisions'), /^## Decisions\n\n2 decisions so far: see the Decisions artifact on this issue\.$/)
@@ -459,7 +469,7 @@ test('transcripts: text from users and assistants, not tools or system lines', (
   assert.match(text, /^PERSON\| Use a select\./m)
   assert.match(text, /^AGENT\| OK, a select\./m)
   assert.doesNotMatch(text, /secret|big output/)
-  assert.deepEqual(parseExtracted('[{"kind":"question","text":" Export? ","blocking":true,"step":"x"},{"kind":"nope","text":"y"}]'), [ { kind: 'question', text: 'Export?', step: null, blocking: true } ])
+  assert.deepEqual(parseExtracted('[{"kind":"question","text":" Export? ","blocking":true,"step":"x"},{"kind":"nope","text":"y"}]'), [ { kind: 'question', text: 'Export?', why: '', considered: '', step: null, blocking: true } ])
   // What a harness puts in the user's role isn't the person.
   const injected = transcriptText([
     JSON.stringify({ type: 'response_item', payload: { role: 'user', content: [ { type: 'input_text', text: '<environment_context>\n  <cwd>/x</cwd>' } ] } }),
@@ -469,6 +479,27 @@ test('transcripts: text from users and assistants, not tools or system lines', (
     JSON.stringify({ message: { role: 'assistant', content: [ { type: 'text', text: 'I will refactor the list.' } ] } }),
   ].join('\n'))
   assert.equal(injected, 'AGENT| I will refactor the list.')
+})
+
+test('extraction asks for a short why and what was considered, and caps both at a word', () => {
+  const prompt = extractionPrompt('PERSON| x')
+  assert.match(prompt, /"why": "<one sentence>", "considered": "<alternatives set aside/)
+  assert.match(prompt, /"" if no reason was said/)
+  assert.match(prompt, /"" if none were/)
+  assert.match(prompt, /Summarise them in your own words, never quote at length/)
+  const long = `${'word '.repeat(100)}end`
+  const [ decision, rejected, question, bare ] = parseExtracted(JSON.stringify([
+    { kind: 'decision', text: 'Use lists', why: ' Fewer\n taps ', considered: long },
+    { kind: 'rejected', text: 'Tabs', why: 7, considered: '' },
+    { kind: 'question', text: 'Export?', why: 'ignored', considered: 'ignored' },
+    { kind: 'decision', text: 'No reason given' },
+  ]))
+  assert.equal(decision.why, 'Fewer taps')
+  assert.ok(decision.considered.length <= 300, decision.considered.length)
+  assert.match(decision.considered, /^(word )+word…$/)
+  assert.deepEqual([ rejected.why, rejected.considered, question.why, question.considered, bare.why, bare.considered ], [ '', '', '', '', '', '' ])
+  // A single word longer than the cap is cut inside it.
+  assert.equal(parseExtracted(JSON.stringify([ { kind: 'decision', text: 't', why: 'x'.repeat(400) } ]))[0].why, `${'x'.repeat(299)}…`)
 })
 
 test('status lists open blocking questions and slices', async () => {
@@ -504,7 +535,7 @@ function ctxFrom(owner, capturer) {
     draftPath: (step) => worktreeDraftPath(cwd, 7, step),
     author: () => 'ana',
     github: () => null,
-    exec: async (argv, opts) => { capturer.calls.push({ argv, opts }); return { code: 0, stdout: JSON.stringify([ { kind: 'decision', text: 'Syncing is out of scope', step: 'shape' }, { kind: 'rejected', text: 'Sharing lists', step: 'shape' }, { kind: 'question', text: 'Do we need export?', step: null, blocking: true } ]), stderr: '' } },
+    exec: async (argv, opts) => { capturer.calls.push({ argv, opts }); return { code: 0, stdout: JSON.stringify([ { kind: 'decision', text: 'Syncing is out of scope', step: 'shape' }, { kind: 'rejected', text: 'Sharing lists', why: 'Lists are personal', step: 'shape' }, { kind: 'question', text: 'Do we need export?', step: null, blocking: true } ]), stderr: '' } },
   }
 }
 

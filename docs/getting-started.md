@@ -49,7 +49,8 @@ of scope, and a table of acceptance criteria (AC-1, AC-2…), each marked visual
 
 As you talk, decisions are noted. Some the agent notes itself. Others the capture hook pulls out of what you said.
 Those are guesses, so the agent shows you each one and you keep, edit or drop it. The Shape can't be posted while
-any are left.
+any are left. Each decision says why it was made and what else was considered, a sentence or two each. Fix either
+when it's wrong or missing: the agent runs `factory-foreman note --edit <id> --why "…" --considered "…"`.
 
 Then the reviewers. The agent runs `factory-foreman review shape` and hands one brief to each reviewer agent your
 config names, plus the other vendor's model, if your config turns it on for this step. Each finding comes back

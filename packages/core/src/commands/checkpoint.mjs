@@ -11,7 +11,7 @@ import { changedItems, changesBlock } from '../steps/changes.mjs'
 import { affectedSlices } from '../slices/plan.mjs'
 import { localMedia, publishMedia } from '../media/media.mjs'
 import { sha256 } from './wireframes.mjs'
-import { appendLog, noPersonInLoop, readLog } from '../state/local.mjs'
+import { appendLog, noPersonInLoop, noteContext, readLog } from '../state/local.mjs'
 import { entriesSince } from './draft.mjs'
 import { approvedBody, loadIssue, requireStep, sameText, title, today } from './common.mjs'
 
@@ -121,7 +121,7 @@ async function post(ctx, { step, file: given, amend: amending }) {
   // With no person in the session, they're left for the person: posted without them, and named.
   const leftForPerson = noPersonInLoop(ctx.env) ? unconfirmed : []
   if (unconfirmed.length && !leftForPerson.length) {
-    throw new Refusal(`${unconfirmed.length} extracted note(s) since ${info.latest?.version ?? 'the start'} aren't confirmed. Keep, edit or drop each one (factory-foreman note --keep <id>, --edit <id> "<text>", --drop <id>):\n${unconfirmed.map((e) => `  - ${e.id}: [${e.kind}] ${e.text}`).join('\n')}`, { unconfirmed: unconfirmed.map((e) => e.id) })
+    throw new Refusal(`${unconfirmed.length} extracted note(s) since ${info.latest?.version ?? 'the start'} aren't confirmed. Keep, edit or drop each one (factory-foreman note --keep <id>, --edit <id> "<text>", --drop <id>):\n${unconfirmed.map((e) => `  - ${e.id}: [${e.kind}] ${e.text}${noteContext(e)}`).join('\n')}`, { unconfirmed: unconfirmed.map((e) => e.id) })
   }
 
   // The reviewers must have reviewed this exact text, and every finding be settled.
@@ -207,7 +207,7 @@ async function post(ctx, { step, file: given, amend: amending }) {
   // 4. The issue body: changelog line, decisions, and a status read afresh,
   // so a checkpoint or approval that landed meanwhile shows too.
   const states = (await loadIssue(github, n, config.approvals)).steps
-  const rows = notes.filter((e) => e.kind !== 'question').map((e) => ({ date, text: `${e.kind === 'rejected' ? 'Rejected: ' : ''}${e.text}`, by: `@${author}`, step: `${title(step)} ${version}`, id: e.id }))
+  const rows = notes.filter((e) => e.kind !== 'question').map((e) => ({ date, text: `${e.kind === 'rejected' ? 'Rejected: ' : ''}${e.text}`, why: e.why, considered: e.considered, by: `@${author}`, step: `${title(step)} ${version}`, id: e.id }))
   // Decisions go to their own artifact; the body only counts them.
   // A failed Decisions write mustn't stop the body update: the notes are kept
   // for the next checkpoint instead, and it says so.
@@ -225,6 +225,6 @@ async function post(ctx, { step, file: given, amend: amending }) {
   await updateBody(github, n, (b) => setSection(withDecisionsLine(addChangelogLine(b, bodyLine({ step, version, date, author, diff, amend: amending })), count), 'status', statusLine(states)))
 
   const next = amending?.minor ? `It keeps ${amending.carries}'s approval.` : `Approve it with factory-foreman approve ${step} ${version} (the agent runs it and you tap Allow, or Approve in Codex; in a headless run, in a terminal)`
-  const left = leftForPerson.length ? `\nLeft for the person to keep, edit or drop (this session has no person in it): ${leftForPerson.map((e) => `${e.id} [${e.kind}] ${e.text}`).join('; ')}` : ''
+  const left = leftForPerson.length ? `\nLeft for the person to keep, edit or drop (this session has no person in it): ${leftForPerson.map((e) => `${e.id} [${e.kind}] ${e.text}${noteContext(e)}`).join('; ')}` : ''
   return { out: `Posted ${title(step)} ${version} on #${n} (artifact version ${posted.version}${amending ? `, ${amending.minor ? 'minor' : 'material'} amendment` : ''}). ${next}${left}`, json: { ...record, leftForPerson: leftForPerson.map((e) => e.id) }, ...(warnings.length ? { err: warnings.join('\n') } : {}) }
 }
