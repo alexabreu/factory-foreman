@@ -465,7 +465,7 @@ async function pushIteration(ctx, { n, s, slice, tip, github, config, reviewers,
   await postSliceRecord(github, { issue: n, slice: updated, text })
   await github.ensureTag(tag, tip)
   await updateChecklist(ctx, github, n)
-  return { out: [ ...warnings.map((w) => `Note: ${w}`), `Iteration ${k} of slice ${s} pushed at ${short(tip)} and tagged ${tag}.${files.length ? ` Evidence: ${files.length} file(s) at ${short(published.commit)}.` : ''}`, `When the PR is approved and CI is green, the person merges it: factory-foreman slice merge ${s}` ].join('\n'), json: { iteration, gate, checks, shows, evidence: evidence.map((e) => ({ name: e.name, ok: e.ok, summary: e.summary, files: e.files.map((f) => ({ label: f.label, kind: f.kind, url: published?.url(f.published ?? `${e.name}-${f.name}`.replace(/[^\w.-]/g, '-')) })) })) } }
+  return { out: [ ...warnings.map((w) => `Note: ${w}`), `Iteration ${k} of slice ${s} pushed at ${short(tip)} and tagged ${tag}.${files.length ? ` Evidence: ${files.length} file(s) at ${short(published.commit)}.` : ''}`, `Next: ask the person whether to publish slice ${s}. On publish, run factory-foreman approve slice ${s}; their Allow approves it, and the App merges it once CI is green.` ].join('\n'), json: { iteration, gate, checks, shows, evidence: evidence.map((e) => ({ name: e.name, ok: e.ok, summary: e.summary, files: e.files.map((f) => ({ label: f.label, kind: f.kind, url: published?.url(f.published ?? `${e.name}-${f.name}`.replace(/[^\w.-]/g, '-')) })) })) } }
 }
 
 // ── merge (a person: in their chat when the harness asks them, or in their terminal) ─────────────────────────────────
