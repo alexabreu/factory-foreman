@@ -46,7 +46,7 @@ const HELP = `factory-foreman ${version}
   slice tests <n> [--save]             brief the AC tests, then freeze them
   slice review <n> | review save <n> --findings <file>
   slice iterate [<n>]                  checks, AC gate, review, show scripts, then push and tag
-  slice merge <n>                      after approve slice, once CI is green (a person, the same way); the App merges it
+  slice merge <n>                      a person confirms; the App merges an approved slice whose CI went green later
   slice list
   status
   verify <record.json> --transcript <session.jsonl>   match a chat approval record to its tool call

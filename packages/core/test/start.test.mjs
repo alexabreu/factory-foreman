@@ -61,6 +61,7 @@ function repo({ pkg } = {}) {
   run(cwd, 'config', 'user.name', 'ana')
   run(cwd, 'config', 'commit.gpgsign', 'false')
   if (pkg) writeFileSync(join(cwd, 'package.json'), JSON.stringify(pkg))
+  run(cwd, 'add', '-A')
   run(cwd, 'commit', '-q', '--allow-empty', '-m', 'first')
   run(cwd, 'remote', 'add', 'origin', origin)
   run(cwd, 'push', '-q', 'origin', 'main')
@@ -98,29 +99,67 @@ function startIn(cwd, gh, { path = pathWith(), env = {} } = {}) {
   return (...argv) => main([ 'start', ...argv ], ({ flags }) => ({ ...context({ cwd, env: { ...process.env, PATH: path, FACTORY_FOREMAN_REPO: 'owner/sandbox', ...env }, flags }), gh: () => gh }))
 }
 
-test('start writes a starter config, cuts the issue branch from the default branch, and says to draft the Shape', async () => {
+// Commits the config and pushes it to main on origin, as the person would.
+function pushConfig(cwd) {
+  run(cwd, 'add', 'factory-foreman.config.json')
+  run(cwd, 'commit', '-q', '-m', 'factory-foreman config')
+  run(cwd, 'push', '-q', 'origin', 'HEAD:main')
+}
+
+test('start writes a starter config, waits for it on GitHub, then cuts the issue branch and says to draft the Shape', async () => {
   const { cwd } = repo({ pkg: { packageManager: 'pnpm@10', devDependencies: { vitest: '5', vite: '8' } } })
   const { gh, calls } = fakeGh()
+  const first = await startIn(cwd, gh)('7')
+  assert.equal(first.code, 2, first.out)
+  assert.match(first.out, /^factory-foreman start #7\n✓ gh is signed in as @ana\.\n✓ The repo is owner\/sandbox on GitHub; its default branch is main\./)
+  assert.match(first.out, /✓ The factory-foreman App has published here \(owner\/sandbox\)\./)
+  assert.match(first.out, /✓ @ana can publish/)
+  assert.match(first.out, /✓ agent-browser is installed/)
+  assert.match(first.out, /✓ Wrote factory-foreman\.config\.json \(pnpm, vitest, vite preview\)\. Read it, then commit it to the default branch\./)
+  // Slices and the App's merges read the config from main on GitHub, so the branch waits for it.
+  assert.match(first.out, /✗ main on GitHub has no factory-foreman\.config\.json yet, and slices and the App's merges read it there\. Commit factory-foreman\.config\.json to main and push it \(or merge a PR\), then run start again\./)
+  assert.match(first.out, /– Skipped: fix the ✗ lines above, then run factory-foreman start 7 again\./)
+  assert.equal(run(cwd, 'branch', '--list', 'factory-foreman/7'), '')
+  assert.equal(loadConfig(cwd).tests.ac.run.join(' '), 'pnpm exec vitest run')
+
+  pushConfig(cwd)
   const result = await startIn(cwd, gh)('7')
   assert.equal(result.code, 0, result.out)
-  assert.match(result.out, /^factory-foreman start #7\n✓ gh is signed in as @ana\.\n✓ The repo is owner\/sandbox on GitHub; its default branch is main\./)
-  assert.match(result.out, /✓ The factory-foreman App has published to owner\/sandbox before/)
-  assert.match(result.out, /✓ @ana can publish/)
-  assert.match(result.out, /✓ agent-browser is installed/)
-  assert.match(result.out, /✓ Wrote factory-foreman\.config\.json \(pnpm, vitest, vite preview\)\. Read it, then commit it to the default branch\./)
+  assert.match(result.out, /✓ main on GitHub has a valid factory-foreman\.config\.json\./)
   assert.match(result.out, /✓ factory-foreman\/7 is cut from main, for #7 "Reading list"; you're on it now\./)
   assert.match(result.out, /\nNext: draft the Shape \(factory-foreman draft shape\)\.$/)
   assert.equal(run(cwd, 'branch', '--show-current'), 'factory-foreman/7')
-  assert.equal(run(cwd, 'rev-parse', 'factory-foreman/7'), run(cwd, 'rev-parse', 'main'))
-  assert.equal(loadConfig(cwd).tests.ac.run.join(' '), 'pnpm exec vitest run')
+  assert.equal(run(cwd, 'rev-parse', 'factory-foreman/7'), run(cwd, 'rev-parse', 'origin/main'))
   // Read-only on GitHub, and nothing pushed.
   assert.ok(calls.every((c) => !/-X|POST|PATCH|create|edit/.test(c)), calls.join('\n'))
   assert.equal(run(cwd, 'ls-remote', '--heads', 'origin', 'factory-foreman/7'), '')
 })
 
+test('a config committed but not pushed to the default branch still holds the branch back', async () => {
+  const { cwd } = repo({ pkg: { devDependencies: { vitest: '5' } } })
+  await startIn(cwd, fakeGh().gh)()
+  run(cwd, 'add', 'factory-foreman.config.json')
+  run(cwd, 'commit', '-q', '-m', 'config, not pushed')
+  const result = await startIn(cwd, fakeGh().gh)('7')
+  assert.equal(result.code, 2)
+  assert.match(result.out, /✓ factory-foreman\.config\.json is there and valid; left as it is\./)
+  assert.match(result.out, /✗ main on GitHub has no factory-foreman\.config\.json yet.*push it \(or merge a PR\)/)
+  assert.equal(run(cwd, 'branch', '--list', 'factory-foreman/7'), '')
+  // An invalid one on GitHub says so.
+  run(cwd, 'push', '-q', 'origin', 'HEAD:main')
+  const other = join(dirname(cwd), 'other')
+  run(dirname(cwd), 'clone', '-q', join(dirname(cwd), 'origin.git'), other)
+  writeFileSync(join(other, 'factory-foreman.config.json'), '{ "version": 2 }\n')
+  run(other, '-c', 'user.name=ben', '-c', 'user.email=ben@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-am', 'break it')
+  run(other, 'push', '-q', 'origin', 'HEAD:main')
+  assert.match((await startIn(cwd, fakeGh().gh)('7')).out, /✗ factory-foreman\.config\.json on main on GitHub isn't valid \(\$\.version: must be 1\)\. Fix it there: commit factory-foreman\.config\.json to main and push it/)
+})
+
 test('running start again changes nothing and says so', async () => {
   const { cwd } = repo({ pkg: { devDependencies: { jest: '30' } } })
   const go = startIn(cwd, fakeGh().gh)
+  await go()
+  pushConfig(cwd)
   assert.equal((await go('7')).code, 0)
   const config = readFileSync(join(cwd, 'factory-foreman.config.json'), 'utf8')
   const head = run(cwd, 'rev-parse', 'HEAD')
@@ -137,9 +176,68 @@ test('running start again changes nothing and says so', async () => {
   assert.equal(run(cwd, 'branch', '--show-current'), 'factory-foreman/7')
 })
 
+test('a repo with no test runner gets the same ✗ on every run', async () => {
+  const { cwd } = repo({ pkg: { devDependencies: { vite: '8' } } })
+  const first = await startIn(cwd, fakeGh().gh)()
+  assert.equal(first.code, 2)
+  assert.match(first.out, /✗ Wrote factory-foreman\.config\.json \(npm, no test runner found, vite preview\), but it names no AC tests: set tests\.ac\.files and tests\.ac\.run to the repo's acceptance tests \(https:\/\/.*#slices\)\. Then commit it to the default branch\./)
+  const again = await startIn(cwd, fakeGh().gh)()
+  assert.equal(again.code, 2)
+  assert.match(again.out, /✗ factory-foreman\.config\.json is there, left as it is, but names no AC tests: set tests\.ac\.files and tests\.ac\.run/)
+})
+
+test('a workspaces root is read like any package.json: its own runner, or none', () => {
+  const root = { private: true, workspaces: [ 'packages/*' ], packageManager: 'pnpm@10', devDependencies: { vitest: '5', typescript: '7' } }
+  assert.deepEqual(starterConfig(root, { has: has('pnpm-workspace.yaml', 'pnpm-lock.yaml') }).config, {
+    version: 1,
+    tests: { ac: { files: [ '**/*.{test,spec}.{ts,tsx,js,jsx,mjs}' ], run: [ 'pnpm', 'exec', 'vitest', 'run' ] } },
+    checks: { tiers: { slice: [ { name: 'types', run: [ 'pnpm', 'exec', 'tsc', '--noEmit' ] } ] } },
+  })
+  assert.equal(starterConfig({ workspaces: [ 'apps/*' ] }, { has: has('yarn.lock') }).found.tests, null)
+})
+
+test('uncommitted changes hold the branch back, and it says what to do', async () => {
+  const { cwd } = repo({ pkg: { devDependencies: { vitest: '5' } } })
+  await startIn(cwd, fakeGh().gh)()
+  pushConfig(cwd)
+  writeFileSync(join(cwd, 'package.json'), '{"devDependencies":{"vitest":"6"}}')
+  writeFileSync(join(cwd, 'notes.txt'), 'mine')
+  const result = await startIn(cwd, fakeGh().gh)('7')
+  assert.equal(result.code, 2)
+  assert.match(result.out, /✗ factory-foreman\/7 wasn't cut or switched to: you have uncommitted changes \(package\.json, notes\.txt\), and they'd go along to it\. Commit them on main, or set them aside with git stash push -u -m "before factory-foreman start 7", then run start again\./)
+  assert.equal(run(cwd, 'branch', '--list', 'factory-foreman/7'), '')
+  assert.equal(run(cwd, 'branch', '--show-current'), 'main')
+})
+
+test('a checkout behind GitHub takes the config from there; a branch only on origin is checked out from it', async () => {
+  const { dir, cwd, origin } = repo({ pkg: { devDependencies: { vitest: '5' } } })
+  const other = join(dir, 'other')
+  run(dir, 'clone', '-q', origin, other)
+  writeFileSync(join(other, 'factory-foreman.config.json'), JSON.stringify(starterConfig({ devDependencies: { vitest: '5' } }).config))
+  run(other, 'add', '.')
+  run(other, '-c', 'user.name=ben', '-c', 'user.email=ben@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'config')
+  run(other, 'push', '-q', 'origin', 'HEAD:main')
+  run(other, 'push', '-q', 'origin', 'HEAD:refs/heads/factory-foreman/7')
+  const result = await startIn(cwd, fakeGh().gh)('7')
+  assert.equal(result.code, 0, result.out)
+  assert.match(result.out, /✓ factory-foreman\.config\.json isn't in this checkout, but main on GitHub has one, and the issue branch is cut from there\./)
+  assert.match(result.out, /✓ factory-foreman\/7 is made from the one on origin, for #7 "Reading list"; you're on it now\./)
+  assert.equal(run(cwd, 'rev-parse', 'HEAD'), run(other, 'rev-parse', 'HEAD'))
+  assert.equal(run(cwd, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/factory-foreman/7')
+})
+
+test('a failed fetch says so and cuts nothing', async () => {
+  const { cwd } = repo({ pkg: { devDependencies: { vitest: '5' } } })
+  run(cwd, 'remote', 'set-url', 'origin', join(cwd, 'gone.git'))
+  const result = await startIn(cwd, fakeGh().gh)('7')
+  assert.equal(result.code, 2)
+  assert.match(result.out, /✗ Fetching main from origin failed: .+\. Check your connection and your access to origin, then run start again\./)
+  assert.equal(run(cwd, 'branch', '--list', 'factory-foreman/7'), '')
+})
+
 test('an existing config is never overwritten, even an invalid one', async () => {
   const { cwd } = repo({ pkg: { devDependencies: { vitest: '5' } } })
-  const mine = '{ "version": 1, "stackDepth": 2 }\n'
+  const mine = '{ "version": 1, "stackDepth": 2, "tests": { "ac": { "files": ["e2e/**"], "run": ["npx", "playwright", "test"] } } }\n'
   writeFileSync(join(cwd, 'factory-foreman.config.json'), mine)
   assert.match((await startIn(cwd, fakeGh().gh)()).out, /✓ factory-foreman\.config\.json is there and valid; left as it is\./)
   assert.equal(readFileSync(join(cwd, 'factory-foreman.config.json'), 'utf8'), mine)
@@ -147,17 +245,19 @@ test('an existing config is never overwritten, even an invalid one', async () =>
   writeFileSync(join(cwd, 'factory-foreman.config.json'), broken)
   const result = await startIn(cwd, fakeGh().gh)('7')
   assert.equal(result.code, 2)
-  assert.match(result.out, /✗ factory-foreman\.config\.json is there but not valid, so it was left as it is\. Fix it: .*stackDepth: must be at least 1/)
+  assert.match(result.out, /✗ factory-foreman\.config\.json is there but not valid, so it was left as it is\. Fix it: \$\.stackDepth: must be at least 1/)
   assert.match(result.out, /– Skipped: fix the ✗ lines above, then run factory-foreman start 7 again\./)
   assert.equal(readFileSync(join(cwd, 'factory-foreman.config.json'), 'utf8'), broken)
   assert.equal(run(cwd, 'branch', '--show-current'), 'main')
 })
 
 test('each failure says what to do, with a link, and exits 2', async () => {
-  const { cwd } = repo({ pkg: { devDependencies: { vite: '8' } } })
+  const { cwd } = repo({ pkg: { devDependencies: { vite: '8', vitest: '5' } } })
   const noGh = await startIn(cwd, fakeGh({ missing: true }).gh)('7')
   assert.equal(noGh.code, 2)
   assert.match(noGh.out, /✗ gh isn't installed\. Install it \(https:\/\/cli\.github\.com\), then run gh auth login\./)
+  // The config it wrote, on GitHub, so the issue checks below are reached.
+  pushConfig(cwd)
 
   const out = await startIn(cwd, fakeGh({ loggedIn: false }).gh)()
   assert.match(out.out, /✗ gh isn't signed in\. Run gh auth login \(https:\/\/cli\.github\.com\/manual\/gh_auth_login\), then run this again\./)
@@ -185,7 +285,11 @@ test('each failure says what to do, with a link, and exits 2', async () => {
 test('without a GitHub remote, or outside a repo, it says how to fix it', async () => {
   const { cwd } = repo()
   const noRemote = await startIn(cwd, fakeGh().gh, { env: { FACTORY_FOREMAN_REPO: '' } })()
-  assert.match(noRemote.out, /✗ origin \(.*origin\.git\) isn't on github\.com\. Add its GitHub repo: git remote add origin https:\/\/github\.com\/<owner>\/<repo>\.git \(https:\/\/docs\.github\.com\//)
+  assert.match(noRemote.out, /✗ origin \(.*origin\.git\) isn't on github\.com\. Point it at the GitHub repo: git remote set-url origin https:\/\/github\.com\/<owner>\/<repo>\.git \(https:\/\/docs\.github\.com\//)
+  run(cwd, 'remote', 'set-url', 'origin', 'git@github.com:owner/elsewhere.git')
+  assert.match((await startIn(cwd, fakeGh().gh)()).out, /✗ FACTORY_FOREMAN_REPO is owner\/sandbox, but origin is owner\/elsewhere, and start fetches and branches from origin\. Unset FACTORY_FOREMAN_REPO, or point origin at it: git remote set-url origin https:\/\/github\.com\/owner\/sandbox\.git/)
+  run(cwd, 'remote', 'remove', 'origin')
+  assert.match((await startIn(cwd, fakeGh().gh, { env: { FACTORY_FOREMAN_REPO: '' } })()).out, /✗ This repo has no origin remote\. Add its GitHub repo: git remote add origin/)
   const outside = base()
   mkdirSync(join(outside, 'plain'))
   // The ceiling keeps git from finding a repo around the temp folder.

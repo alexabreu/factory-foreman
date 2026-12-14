@@ -69,13 +69,15 @@ factory-foreman's own branches still merge their own way; reviews stay yours on 
    GitHub, the App is installed and you can publish, and that agent-browser is there, and says what to do, with a
    link, for anything that isn't. When the repo has no `factory-foreman.config.json`, it writes one from
    `package.json` (package manager, Vitest, Jest or Playwright, and a Vite, Next or Astro preview); it never
-   overwrites one. Read it and commit it to the default branch (the settings are in
-   [packages/core/README.md](packages/core/README.md#slices)). Running it again is safe. To pin the skill and agents per repo, deploy them with
+   overwrites one. Read it, commit it to the default branch and push it (or merge a PR): slices and the App's
+   merges read it from the default branch on GitHub, so `start` cuts no issue branch until it's there (the
+   settings are in [packages/core/README.md](packages/core/README.md#slices)). Running it again is safe. To pin the skill and agents per repo, deploy them with
    [APM](https://github.com/microsoft/apm) from `packages/core/apm`; APM doesn't deploy the hooks, the plugin does.
 4. For wireframes and show scripts, install [agent-browser](https://github.com/vercel-labs/agent-browser).
 
 Then ask your agent to start on an issue: `factory-foreman start <issue>` runs the same checks and cuts
-`factory-foreman/<issue>` from the default branch. [packages/core/README.md](packages/core/README.md) is the full reference:
+`factory-foreman/<issue>` from the default branch once the config is on it, as long as you have no uncommitted
+changes. [packages/core/README.md](packages/core/README.md) is the full reference:
 every command, the config, hooks, the AC gate, evidence and known limitations.
 
 ## Docs

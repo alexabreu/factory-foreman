@@ -61,6 +61,9 @@ function readJson(file) {
   }
 }
 
+// The schema's complaints about a config, as "path: problem" strings; none means valid.
+export const schemaErrors = (value) => validate(schema, value)
+
 function checkAgainstSchema(value, label) {
   const errors = validate(schema, value)
   if (errors.length) throw new Refusal(`${label} doesn't match the config schema:\n  ${errors.join('\n  ')}`, { errors })

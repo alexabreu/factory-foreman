@@ -45,10 +45,13 @@ prints one checklist:
   published to the repo), you can publish, and agent-browser is there. Each ✗ says what to do, with a link. If you
   can't publish yet, ask the factory-foreman owner to add you as a collaborator on `alexabreu/factory-foreman`
   (write access), then accept the invite.
-- `factory-foreman.config.json`: written from `package.json` when the repo has none, never overwritten. Read it and
-  commit it to the default branch.
-- The branch `factory-foreman/212`, cut from your default branch (or the one there already), and checked out.
-  Nothing is pushed. The commands read the issue number from that branch, and the slices stack on it.
+- `factory-foreman.config.json`: written from `package.json` when the repo has none, never overwritten. It needs
+  your acceptance tests (`tests.ac`); a ✗ says so when it couldn't tell them.
+- The config on your default branch on GitHub. Slices and the App's merges read it there, so until it's there
+  you see ✗ "commit factory-foreman.config.json to main and push it (or merge a PR), then run start again".
+- The branch `factory-foreman/212`, cut from your default branch on GitHub (or the one there already, locally or
+  on GitHub), and checked out. With uncommitted changes it stops and says what to commit or set aside, so nothing
+  of yours goes along. Nothing is pushed. The commands read the issue number from that branch, and the slices stack on it.
 
 It ends with the next step: draft the Shape. Running it again is safe.
 

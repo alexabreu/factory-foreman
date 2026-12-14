@@ -17,7 +17,7 @@ the hooks, the skill and the reviewer agents:
 
 | Command | What it does |
 | --- | --- |
-| `start [<issue>]` | Checks gh, the GitHub remote, the App, publishing and agent-browser, each with what to do; writes a starter `factory-foreman.config.json` from `package.json` when there's none (never overwrites); with an issue, cuts `factory-foreman/<issue>` from the default branch, or switches to it, and pushes nothing. Exits 2 while a check fails |
+| `start [<issue>]` | Checks gh, the GitHub remote, the App, publishing and agent-browser, each with what to do; writes a starter `factory-foreman.config.json` from `package.json` when there's none (never overwrites); with an issue, once the default branch on GitHub has a valid config and the tree is clean, cuts `factory-foreman/<issue>` from it, or switches to the one there is, and pushes nothing. Exits 2 while a check fails |
 | `note "<text>" [--kind decision\|rejected\|question] [--why "<text>"] [--considered "<text>"] [--blocking] [--step s] [--slice n]` | Logs a decision in your private log for the issue, with why it was made and what else was considered |
 | `note --keep <id>` / `--edit <id> ["<text>"] [--why "<text>"] [--considered "<text>"]` / `--drop <id>` | Confirms, rewrites or discards a note extracted from a session |
 | `note --extract --transcript <path> [--session <id>] [--event <name>]` | Extracts notes from a session transcript (run by the session hooks) |

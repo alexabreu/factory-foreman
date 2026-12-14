@@ -473,7 +473,7 @@ test('a merge in its fixed shape is put to the person with what GitHub says the 
   assert.match(decide(cmd, { run: () => ({ stdout: '', stderr: 'HTTP 404' }) }).refuse, /GitHub didn't say what o\/r#47 is.*HTTP 404/)
   // Refused before GitHub is asked: no person, settings that point elsewhere, no gh, other characters or shapes.
   const before = calls.length
-  for (const env of [ { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, { CI: 'true' }, { FACTORY_FOREMAN_NO_PERSON: '1' } ]) assert.match(decide(cmd, { env }).refuse, /no person in it/, JSON.stringify(env))
+  for (const env of [ { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, { CI: 'true' }, { FACTORY_FOREMAN_NO_PERSON: '1' } ]) assert.match(decide(cmd, { env }).refuse, /no person in it.*a slice merges when a person approves it with factory-foreman approve slice/, JSON.stringify(env))
   assert.match(decide(cmd, { env: { GH_HOST: 'ghe.corp', HTTPS_PROXY: 'x' } }).refuse, /^GH_HOST, HTTPS_PROXY are set/)
   assert.match(decide(cmd, { gh: null }).refuse, /can't find gh/)
   for (const c of [ `${cmd} -d\u00A0`, `${cmd} --subject 'a\nb'`, `gh pr merge 47 -R o/* --match-head-commit ${sha} --squash` ]) assert.match(mergeDecision({}, c, words(c), { gh: '/x', run: () => assert.fail('asked GitHub') }).refuse, /run exactly/, c)

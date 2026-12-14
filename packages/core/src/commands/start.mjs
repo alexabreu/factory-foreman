@@ -4,9 +4,9 @@
 // writes a starter config when there's none, and with an issue cuts
 // factory-foreman/<issue> from the default branch. Read-only on GitHub, never
 // asks, never overwrites a config, and safe to run again.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONFIG_FILE, loadConfig } from '../config/load.mjs'
+import { CONFIG_FILE, loadConfig, schemaErrors } from '../config/load.mjs'
 import { Refusal } from '../errors.mjs'
 import { repoFromRemote } from '../github/gh.mjs'
 import { PUBLISHER, publishQueue } from '../github/publish.mjs'
@@ -112,10 +112,17 @@ async function signedIn(ctx, gh) {
   }
 }
 
+// The GitHub repo is origin's. FACTORY_FOREMAN_REPO can name it when origin isn't
+// a github.com URL (a mirror), but never a different repo than origin's: start
+// fetches and cuts the branch from origin.
 async function remote(ctx, gh, root, login) {
   const url = (await git(ctx, [ 'remote', 'get-url', 'origin' ], root)).out
-  const repo = ctx.env.FACTORY_FOREMAN_REPO || repoFromRemote(url)
-  if (!repo) return { line: fix(`${url ? `origin (${url}) isn't on github.com` : 'This repo has no origin remote'}. Add its GitHub repo: git remote add origin https://github.com/<owner>/<repo>.git (${LINKS.remote}).`) }
+  const fromOrigin = repoFromRemote(url)
+  const named = ctx.env.FACTORY_FOREMAN_REPO
+  if (named && fromOrigin && named.toLowerCase() !== fromOrigin.toLowerCase()) return { line: fix(`FACTORY_FOREMAN_REPO is ${named}, but origin is ${fromOrigin}, and start fetches and branches from origin. Unset FACTORY_FOREMAN_REPO, or point origin at it: git remote set-url origin https://github.com/${named}.git`) }
+  const repo = named || fromOrigin
+  if (!repo && url) return { line: fix(`origin (${url}) isn't on github.com. Point it at the GitHub repo: git remote set-url origin https://github.com/<owner>/<repo>.git (${LINKS.remote}).`) }
+  if (!repo) return { line: fix(`This repo has no origin remote. Add its GitHub repo: git remote add origin https://github.com/<owner>/<repo>.git (${LINKS.remote}).`) }
   if (!login) return { repo, line: ok(`The repo is ${repo} on GitHub.`) }
   try {
     const defaultBranch = (await gh([ 'api', `repos/${repo}`, '--jq', '.default_branch' ])).trim()
@@ -131,7 +138,7 @@ async function remote(ctx, gh, root, login) {
 async function appInstalled(gh, repo) {
   try {
     const refs = JSON.parse(await gh([ 'api', `repos/${repo}/git/matching-refs/factory-foreman/publish/` ]) || '[]')
-    if (refs.some((r) => r.ref.endsWith('/result'))) return ok(`The factory-foreman App has published to ${repo} before, so it's installed.`)
+    if (refs.some((r) => r.ref.endsWith('/result'))) return ok(`The factory-foreman App has published here (${repo}).`)
   } catch (error) {
     if (!notFound(error)) return unsure(`Couldn't tell whether the factory-foreman App is installed on ${repo}: ${errText(error).trim()}`)
   }
@@ -159,14 +166,28 @@ async function agentBrowser(ctx, visual) {
   return visual ? fix(text) : unsure(`${text} Only visual work needs it.`)
 }
 
-function config(root) {
+// The one verdict on a loaded config, whether start wrote it or found it: a
+// slice can't open without AC tests, so a config without them isn't done.
+const acMissing = (loaded) => !loaded.tests?.ac?.files?.length || !loaded.tests?.ac?.run?.length
+const AC_TODO = `set tests.ac.files and tests.ac.run to the repo's acceptance tests (${LINKS.config})`
+const problems = (error) => error.details?.errors?.join('; ') ?? error.message
+
+function config(root, { onGitHub = null, defaultBranch } = {}) {
   const file = join(root, CONFIG_FILE)
+  // The checkout is behind: the issue branch, cut from GitHub's default branch, has the config there.
+  if (!existsSync(file) && onGitHub) {
+    if (acMissing(onGitHub)) return { line: fix(`${defaultBranch} on GitHub has ${CONFIG_FILE}, but it names no AC tests: ${AC_TODO}. Then push it to ${defaultBranch}.`), wrote: false, loaded: onGitHub }
+    return { line: ok(`${CONFIG_FILE} isn't in this checkout, but ${defaultBranch} on GitHub has one, and the issue branch is cut from there.`), wrote: false, loaded: onGitHub }
+  }
   if (existsSync(file)) {
+    let loaded
     try {
-      return { line: ok(`${CONFIG_FILE} is there and valid; left as it is.`), wrote: false, loaded: loadConfig(root) }
+      loaded = loadConfig(root)
     } catch (error) {
-      return { line: fix(`${CONFIG_FILE} is there but not valid, so it was left as it is. Fix it: ${error.details?.errors?.join('; ') ?? error.message} (${LINKS.config})`), wrote: false }
+      return { line: fix(`${CONFIG_FILE} is there but not valid, so it was left as it is. Fix it: ${problems(error)} (${LINKS.config})`), wrote: false }
     }
+    if (acMissing(loaded)) return { line: fix(`${CONFIG_FILE} is there, left as it is, but names no AC tests: ${AC_TODO}.`), wrote: false, loaded }
+    return { line: ok(`${CONFIG_FILE} is there and valid; left as it is.`), wrote: false, loaded }
   }
   const has = (name) => existsSync(join(root, name))
   const read = (name) => (has(name) ? readFileSync(join(root, name), 'utf8') : null)
@@ -184,16 +205,45 @@ function config(root) {
   try {
     loaded = loadConfig(root)
   } catch (error) {
-    return { line: fix(`Wrote ${CONFIG_FILE}, but it isn't valid: ${error.details?.errors?.join('; ') ?? error.message}`), wrote: true }
+    // A starter that doesn't validate is factory-foreman's bug: don't leave it behind.
+    rmSync(file, { force: true })
+    return { line: fix(`The starter ${CONFIG_FILE} didn't validate (${problems(error)}), so none was written. Write one by hand (${LINKS.config}) and report this.`), wrote: false }
   }
-  const what = [ pkg ? found.packageManager : null, found.tests ?? 'no test runner found, so set tests.ac yourself', found.preview ? `${found.preview} preview` : null ].filter(Boolean).join(', ')
-  const line = found.tests ? ok(`Wrote ${CONFIG_FILE} (${what}). Read it, then commit it to the default branch.`) : fix(`Wrote ${CONFIG_FILE} (${what}: ${LINKS.config}). Then commit it to the default branch.`)
-  return { line, wrote: true, found, loaded }
+  const what = [ pkg ? found.packageManager : null, found.tests ?? 'no test runner found', found.preview ? `${found.preview} preview` : null ].filter(Boolean).join(', ')
+  if (acMissing(loaded)) return { line: fix(`Wrote ${CONFIG_FILE} (${what}), but it names no AC tests: ${AC_TODO}. Then commit it to the default branch.`), wrote: true, found, loaded }
+  return { line: ok(`Wrote ${CONFIG_FILE} (${what}). Read it, then commit it to the default branch.`), wrote: true, found, loaded }
+}
+
+// Slices and the App's merges read the config from the default branch on GitHub
+// (D68), so the issue branch waits until origin's default branch has a valid one.
+async function defaultConfig(ctx, root, branch) {
+  const fetched = await git(ctx, [ 'fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}` ], root)
+  if (!fetched.ok) return { line: fix(`Fetching ${branch} from origin failed: ${fetched.err}. Check your connection and your access to origin, then run start again.`) }
+  const todo = `Commit ${CONFIG_FILE} to ${branch} and push it (or merge a PR), then run start again.`
+  const shown = await git(ctx, [ 'show', `origin/${branch}:${CONFIG_FILE}` ], root)
+  if (!shown.ok) return { line: fix(`${branch} on GitHub has no ${CONFIG_FILE} yet, and slices and the App's merges read it there. ${todo}`) }
+  let value
+  let errors
+  try {
+    value = JSON.parse(shown.out)
+    errors = schemaErrors(value)
+  } catch (error) {
+    errors = [ `not JSON: ${error.message}` ]
+  }
+  if (errors.length) return { line: fix(`${CONFIG_FILE} on ${branch} on GitHub isn't valid (${errors.join('; ')}). Fix it there: ${todo.replace('Commit', 'commit')}`) }
+  return { line: ok(`${branch} on GitHub has a valid ${CONFIG_FILE}.`), value }
+}
+
+// What uncommitted work a branch switch would carry along, apart from a config start just wrote.
+async function changes(ctx, root, { wrote }) {
+  // Not git()'s trimmed output: a porcelain line's status starts with a space.
+  const status = await ctx.exec([ 'git', 'status', '--porcelain', '--untracked-files=normal' ], { cwd: root, timeout: 120_000 })
+  return String(status.stdout).split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, '')).filter((path) => !(wrote && path === CONFIG_FILE))
 }
 
 // Cuts factory-foreman/<n> from the default branch, or uses the one there is,
 // and switches to it. Pushes nothing: slice open pushes it when it needs it.
-async function issue(ctx, gh, { root, repo, defaultBranch, n }) {
+async function issue(ctx, gh, { root, repo, defaultBranch, n, wrote }) {
   let info
   try {
     info = JSON.parse(await gh([ 'issue', 'view', String(n), '-R', repo, '--json', 'number,title,state' ]))
@@ -205,18 +255,27 @@ async function issue(ctx, gh, { root, repo, defaultBranch, n }) {
   const branch = issueBranch(n)
   const current = (await git(ctx, [ 'branch', '--show-current' ], root)).out
   if (current === branch) return { branch, line: ok(`You're on ${branch}, for #${n} "${info.title}".`) }
+  const dirty = await changes(ctx, root, { wrote })
+  if (dirty.length) {
+    const shown = dirty.slice(0, 5).join(', ') + (dirty.length > 5 ? ` and ${dirty.length - 5} more` : '')
+    return { line: fix(`${branch} wasn't cut or switched to: you have uncommitted changes (${shown}), and they'd go along to it. Commit them on ${current || 'this branch'}, or set them aside with git stash push -u -m "before factory-foreman start ${n}", then run start again.`) }
+  }
   let made = 'already there'
   if (!(await git(ctx, [ 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}` ], root)).ok) {
-    const onOrigin = (await git(ctx, [ 'ls-remote', '--heads', 'origin', branch ], root)).out
+    const listed = await git(ctx, [ 'ls-remote', '--heads', 'origin', branch ], root)
+    if (!listed.ok) return { line: fix(`Reading origin failed: ${listed.err}. Check your connection and your access to origin, then run start again.`) }
+    const onOrigin = Boolean(listed.out)
     const from = onOrigin ? branch : defaultBranch
-    const fetched = await git(ctx, [ 'fetch', '--quiet', 'origin', `+refs/heads/${from}:refs/remotes/origin/${from}` ], root)
-    if (!fetched.ok) return { line: fix(`Fetching ${from} from origin failed: ${fetched.err}. Check your connection and access, then run this again.`) }
+    if (onOrigin) {
+      const fetched = await git(ctx, [ 'fetch', '--quiet', 'origin', `+refs/heads/${from}:refs/remotes/origin/${from}` ], root)
+      if (!fetched.ok) return { line: fix(`Fetching ${from} from origin failed: ${fetched.err}. Check your connection and your access to origin, then run start again.`) }
+    }
     const cut = await git(ctx, [ 'branch', ...(onOrigin ? [ '--track' ] : [ '--no-track' ]), branch, `origin/${from}` ], root)
     if (!cut.ok) return { line: fix(`Making ${branch} failed: ${cut.err}`) }
     made = onOrigin ? `made from the one on origin` : `cut from ${defaultBranch}`
   }
   const switched = await git(ctx, [ 'switch', branch ], root)
-  if (!switched.ok) return { branch, line: fix(`${branch} is ${made}, but switching to it failed: ${switched.err}. Commit or stash your changes, then run git switch ${branch}.`) }
+  if (!switched.ok) return { branch, line: fix(`${branch} is ${made}, but switching to it failed: ${switched.err}. Then run start again.`) }
   return { branch, line: ok(`${branch} is ${made}, for #${n} "${info.title}"; you're on it now.`) }
 }
 
@@ -242,14 +301,16 @@ export async function start(ctx, { positionals = [] } = {}) {
   else skip('app', 'needs gh signed in and the GitHub repo.')
   if (auth.login) add('publish', await canPublish(gh, where.repo, auth.login))
   else skip('publish', 'needs gh signed in.')
-  const conf = root ? config(root) : null
+  const fromGitHub = online ? await defaultConfig(ctx, root, where.defaultBranch) : null
+  const conf = root ? config(root, { onGitHub: fromGitHub?.value, defaultBranch: where.defaultBranch }) : null
   add('agent-browser', await agentBrowser(ctx, Boolean(conf?.loaded?.preview)))
   if (conf) add('config', conf.line)
   else skip('config', 'needs a git repository.')
+  const onDefault = fromGitHub ? add('default-config', fromGitHub.line) : skip('default-config', 'needs gh signed in and the GitHub repo.')
 
   let started = null
   if (n !== null) {
-    if (online && conf?.loaded) started = await issue(ctx, gh, { root, repo: where.repo, defaultBranch: where.defaultBranch, n })
+    if (online && conf?.loaded && conf.line.state === 'ok' && onDefault.state === 'ok') started = await issue(ctx, gh, { root, repo: where.repo, defaultBranch: where.defaultBranch, n, wrote: conf.wrote })
     if (started) add('issue', started.line)
     else skip('issue', `fix the ✗ lines above, then run factory-foreman start ${n} again.`)
   }
