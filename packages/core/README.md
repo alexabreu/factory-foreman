@@ -281,7 +281,9 @@ approval is a warning; once approved, slices pinned below it show as stale in
    evidence, below), pinned with their hashes in the slice record (D82).
    A tests commit that still holds show scripts (files matching
    `tests.show.files`) is refused with where to move them; a slice frozen
-   before D82 keeps reading its show scripts from its tests commit.
+   before D82 keeps reading its show scripts from its tests commit. Replacing
+   them shows the person each script's AC, what it says and its hash, and the
+   approval holds only for those exact scripts.
 3. Build the slice, `slice review <n>`, settle the findings, `slice review save`.
 4. `slice iterate` refuses unless the frozen tests and show scripts are
    unchanged (the show scripts read from their media commit, here or on

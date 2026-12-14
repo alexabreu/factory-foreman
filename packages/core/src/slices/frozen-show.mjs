@@ -51,10 +51,17 @@ export async function frozenShowScripts(ctx, slice, { cwd } = {}) {
     return { scripts, problems }
   }
   const at = tests.showMedia.slice(0, 12)
+  let stored = null
   for (const [ path, digest ] of Object.entries(tests.show ?? {})) {
     let bytes = localMedia(ctx, tests.showMedia, path)
     if (!bytes) {
       try {
+        // Made in another checkout and never published: nothing here can read it.
+        stored ??= await ctx.github().mediaStored(ctx.issue(), tests.showMedia)
+        if (!stored) {
+          problems.push(`Slice ${slice.n}'s frozen show scripts (media ${at}) aren't published yet: run factory-foreman slice tests ${slice.n} --save again in the checkout that froze them.`)
+          break
+        }
         bytes = await ctx.github().blob(tests.showMedia, path)
       } catch (error) {
         throw new Refusal(`Reading the frozen show script ${path} from GitHub failed (this needs network access): ${String(error.stderr || error.message).trim().split('\n').at(-1)}`)

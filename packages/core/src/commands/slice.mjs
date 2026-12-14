@@ -249,7 +249,14 @@ async function tests(ctx, { positionals, flags, argv = [] }) {
   // replacement goes through the same base check, and a person confirms it: an
   // agent could build locally and write tests to fit, so it's never its call.
   const replacing = slice.tests && flags.replace
-  if (slice.tests && !replacing) throw new Refusal(`Slice ${s}'s AC tests are already frozen (${short(slice.tests.commit)}). Before the build starts, slice tests --replace ${s} --save replaces them.`)
+  if (slice.tests && !replacing) {
+    // Frozen, but the show scripts' media never reached GitHub (a run stopped in between): publish it from here.
+    if (slice.tests.showMedia && !(await github.mediaStored(n, slice.tests.showMedia))) {
+      await publishMedia(ctx, github, n, slice.tests.showMedia)
+      return { out: `Published slice ${s}'s frozen show scripts (${short(slice.tests.showMedia)}).`, json: slice.tests }
+    }
+    throw new Refusal(`Slice ${s}'s AC tests are already frozen (${short(slice.tests.commit)}). Before the build starts, slice tests --replace ${s} --save replaces them.`)
+  }
   if (!slice.tests && flags.replace) throw new Refusal(`Slice ${s}'s AC tests aren't frozen yet: slice tests ${s} --save freezes them.`)
   if (replacing) {
     if (slice.iterations?.length) throw new Refusal(`Slice ${s} has ${slice.iterations.length} iteration(s), so its AC tests stay as frozen at ${short(slice.tests.commit)}.`)
@@ -285,18 +292,20 @@ async function tests(ctx, { positionals, flags, argv = [] }) {
   const covered = new Set(testFiles.flatMap((f) => [ ...acsIn(contents[f], f) ]))
   for (const ac of plan.acs) if (!covered.has(ac)) problems.push(`${ac} has no test: put "${ac}" in a test's title (or the file's name).`)
   const shown = new Set()
-  for (const { path, bytes } of drafts.files) {
+  const parsed = new Map()
+  for (const f of drafts.files) {
     let script
-    try { script = JSON.parse(String(bytes)) } catch (error) { problems.push(`${path} isn't JSON: ${error.message}`); continue }
+    try { script = JSON.parse(String(f.bytes)) } catch (error) { problems.push(`${f.path} isn't JSON: ${error.message}`); continue }
     const bad = checkShowScript(script)
-    if (bad.length) problems.push(`${path}: ${bad.join('; ')}.`)
-    else if (!plan.acs.includes(script.ac)) problems.push(`${path} shows ${script.ac}, which slice ${s} doesn't own.`)
-    else shown.add(script.ac)
+    if (bad.length) problems.push(`${f.path}: ${bad.join('; ')}.`)
+    else if (!plan.acs.includes(script.ac)) problems.push(`${f.path} shows ${script.ac}, which slice ${s} doesn't own.`)
+    else { shown.add(script.ac); parsed.set(f.key, script) }
   }
   for (const ac of plan.visual) if (!shown.has(ac)) problems.push(`${ac} is visual and has no show script in ${drafts.dir}.`)
   if (problems.length) throw new Refusal(`Slice ${s}'s AC tests can't be frozen yet:\n  - ${problems.join('\n  - ')}`, { problems })
   // The show scripts as a media commit made here (D66), so the record pins it and
-  // the App keeps it by a hidden ref; exactly the bytes checked above.
+  // the App keeps it by a hidden ref; exactly the bytes checked above. The same
+  // files make the same commit, so the person's approval binds to their content.
   const media = drafts.files.length ? await buildMedia(ctx, { n, folder: showFolder(s), files: drafts.files.map((f) => ({ name: f.name, path: f.path })) }) : null
   const moved = drafts.files.filter((f) => !localMedia(ctx, media.commit, f.key)?.equals(f.bytes))
   if (moved.length) throw new Refusal(`${moved.map((f) => f.path).join(', ')} changed while slice tests was reading it; save again.`)
@@ -305,7 +314,7 @@ async function tests(ctx, { positionals, flags, argv = [] }) {
   // agent's sandbox, so it never runs the agent's tests. The base check follows.
   let how = null
   if (replacing) {
-    how = await confirm(ctx, { flags, argv, bind: `replace-tests:${github.repo}:${n}:${s}:${slice.tests.commit}:${tip}`, summary: `Slice ${s} of #${n}: replace its frozen AC tests ${short(slice.tests.commit)} with ${short(tip)} (${testFiles.join(', ')})${drafts.files.length ? `, with show scripts ${drafts.files.map((f) => f.name).join(', ')} from ${drafts.dir}` : ''}. Nothing is built on origin yet. Read the new tests first; after your yes they go through the base check, and nothing is replaced unless each fails at base for the right reason.`, question: `Replace slice ${s}'s AC tests with ${short(tip)}?`, no: 'Not replaced.' })
+    how = await confirm(ctx, { flags, argv, bind: `replace-tests:${github.repo}:${n}:${s}:${slice.tests.commit}:${tip}:${media?.commit ?? 'none'}`, summary: `Slice ${s} of #${n}: replace its frozen AC tests ${short(slice.tests.commit)} with ${short(tip)} (${testFiles.join(', ')}). Nothing is built on origin yet. Read the new tests first; after your yes they go through the base check, and nothing is replaced unless each fails at base for the right reason.\n${showChanges(slice.tests, drafts.files, parsed, media)}`, question: `Replace slice ${s}'s AC tests with ${short(tip)}?`, no: 'Not replaced.' })
     if (how.describe) return how.describe
   }
 
@@ -314,12 +323,27 @@ async function tests(ctx, { positionals, flags, argv = [] }) {
   const gate = await (ctx.acGate ?? acGate)(ctx, { base: slice.base.sha, tests: testFiles, testsCommit: tip, owned, testIds: plan.testIds, acs: plan.acs, config, baseOnly: true })
   if (!gate.ok) throw new Refusal(`Slice ${s}'s AC tests don't fail at base for the right reasons, so they can't be frozen:\n  - ${gate.problems.join('\n  - ')}\nFix the tests (a new tests commit replacing this one) and save again.`, { gate })
 
+  // The media first, so the branch never names show scripts GitHub doesn't have.
+  if (media) { await publishMedia(ctx, github, n, media.commit); await github.flush() }
   await git(ctx, [ 'push', '--quiet', ...(replacing ? [ `--force-with-lease=refs/heads/${slice.branch}:${slice.tests.commit}` ] : []), 'origin', `${tip}:refs/heads/${slice.branch}` ], `Pushing ${slice.branch}`)
   const frozen = { commit: tip, ...(replacing ? { replaced: [ ...(slice.tests.replaced ?? []), { commit: slice.tests.commit, via: how.via } ] } : {}), files: Object.fromEntries(testFiles.map((f) => [ f, sha256(contents[f]) ])), show: showHashes, ...(media ? { showMedia: media.commit } : {}) }
-  if (media) await publishMedia(ctx, github, n, media.commit)
   const updated = writeSlice(ctx.stateDir(), { ...slice, tests: frozen })
   await postSliceRecord(github, { issue: n, slice: updated, text: `**AC tests ${replacing ? `replaced** for slice ${s} (were ${short(slice.tests.commit)}), frozen` : 'frozen** for slice ' + s} at ${short(tip)}: ${testFiles.length} test file(s) covering ${plan.acs.join(', ')}${media ? `, ${drafts.files.length} show script(s) kept off the branch at ${short(media.commit)}` : ''}. Each fails at base ${short(slice.base.sha)} for the right reason (${[ ...new Set(gate.base.map((b) => b.kind)) ].join(', ')}).` })
   return { out: `${replacing ? `Replaced slice ${s}'s AC tests (were ${short(slice.tests.commit)}); froze them` : `Froze slice ${s}'s AC tests`} at ${short(tip)}: ${[ ...testFiles, ...drafts.files.map((f) => f.key) ].join(', ')}. Build the slice, then: factory-foreman slice review ${s}, then slice iterate ${s}.`, json: frozen }
+}
+
+// What the person approving a replacement reads about the show scripts: each
+// one's AC, what it says a reviewer sees and its hash, against what was frozen.
+function showChanges(frozen, files, parsed, media) {
+  const before = isLegacy(frozen) ? Object.fromEntries(Object.keys(frozen.show ?? {}).map((k) => [ k, null ])) : frozen.show ?? {}
+  const lines = files.map((f) => {
+    const script = parsed.get(f.key)
+    const was = !(f.key in before) ? 'new' : before[f.key] === f.hash ? 'unchanged' : 'changed'
+    return `  - ${f.name} (${was}): ${script.ac}, says ${JSON.stringify(String(script.says ?? ''))}, sha256 ${f.hash.slice(0, 12)}`
+  })
+  const gone = Object.keys(before).filter((k) => !files.some((f) => f.key === k)).map((k) => `  - ${k.split('/').pop()} (removed${isLegacy(frozen) ? ', was on the branch' : ''})`)
+  if (!lines.length && !gone.length) return 'Show scripts: none.'
+  return [ `Show scripts${media ? ` (media ${short(media.commit)})` : ''}:`, ...lines, ...gone ].join('\n')
 }
 
 // The slice's own files that base doesn't have yet: the ones a test may import before they exist.

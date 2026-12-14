@@ -136,8 +136,8 @@ const commit = (dev, message, ...paths) => { dev.g('add', '--', ...paths); dev.g
 const ok = (r) => { assert.equal(r.code, 0, r.err); return r }
 
 // An issue with an approved Shape and Design, and a repo on its issue branch.
-async function feature({ config = {} } = {}) {
-  const world = fakeGitHub({ permissions: { ana: 'write', ben: 'write', eve: 'read' } })
+async function feature({ config = {}, shape = SHAPE, design = DESIGN, blobs = {} } = {}) {
+  const world = fakeGitHub({ permissions: { ana: 'write', ben: 'write', eve: 'read' }, blobs: new Map(Object.entries(blobs)) })
   world.addIssue(7, 'Readers want a counter.')
   const remote = mkdtempSync(join(tmpdir(), 'ff-origin-'))
   execFileSync('git', [ 'init', '-q', '--bare', remote ])
@@ -153,9 +153,9 @@ async function feature({ config = {} } = {}) {
   ana.g('config', `url.${remote}.insteadOf`, 'https://github.com/owner/sandbox.git')
   ana.g('checkout', '-q', '-b', 'factory-foreman/7')
   ana.g('push', '-q', 'origin', 'factory-foreman/7')
-  await ana.run('draft', 'shape'); writeDraft(join(ana.dir(), 'shape.md'), SHAPE); ok(await ana.run('checkpoint', 'shape'))
+  await ana.run('draft', 'shape'); writeDraft(join(ana.dir(), 'shape.md'), shape); ok(await ana.run('checkpoint', 'shape'))
   ok(await ben.run('approve', 'shape', 'v1'))
-  await ana.run('draft', 'design'); writeDraft(join(ana.dir(), 'design.md'), DESIGN); ok(await ana.run('checkpoint', 'design'))
+  await ana.run('draft', 'design'); writeDraft(join(ana.dir(), 'design.md'), design); ok(await ana.run('checkpoint', 'design'))
   ok(await ben.run('approve', 'design', 'v1'))
   return { world, remote, ana, ben, origin: (...a) => execFileSync('git', [ '--git-dir', remote, ...a ], { encoding: 'utf8' }).trim() }
 }
@@ -1153,21 +1153,24 @@ test('a retried iteration publishes its evidence once, at the same commit, when 
 // commit by slice tests --save, replayed from there; never on the branch.
 const PREVIEW = { preview: { start: [ 'node', '-e', '' ], url: 'http://localhost:1' } }
 const SCRIPT = { ac: 'AC-1', says: 'adds one', url: '/', steps: [ { click: 'count' } ] }
+const KEY = 'slices/1/show/AC-1.json'
+const sha = (t) => createHash('sha256').update(t).digest('hex')
+const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const showRun = (dev, replayed) => (...argv) => main(argv, () => ({ ...dev.ctx(), loadProviders: async () => [], replayShow: async (ctx, { scripts }) => { replayed.push(...scripts); return scripts.map(({ path, script }) => ({ path, ac: script.ac, says: script.says, ok: true, failed: null, shots: [] })) } }))
+const media = (dev, ...a) => execFileSync('git', [ '--git-dir', mediaDir(dev.ctx()), ...a ], { encoding: 'utf8' }).trim()
 
-test('show scripts are frozen off the branch: --save keeps them in a media commit, pinned by hash, and only --replace changes them', async () => {
+test('show scripts are frozen off the branch: --save keeps them in a media commit, pinned by hash, and only an approved --replace changes them', async () => {
   const f = await feature({ config: PREVIEW })
   const { ana, world } = f
   ok(await ana.run('slice', 'open', '1'))
   ana.g('switch', '-q', 'factory-foreman/7-slice-1')
   const dir = join(ana.dir(), 'show', '1')
-  // The brief names the folder (no visual AC here, so it doesn't ask for one, but an owned AC may have one).
   assert.match(ok(await ana.run('slice', 'tests', '1')).out, /Commit only the test files/)
   // A committed show script is refused with where it goes now.
   put(ana, 'e2e/AC-1.ac.mjs', TEST_1)
   put(ana, 'show/AC-1.json', JSON.stringify(SCRIPT))
   commit(ana, 'AC tests', 'e2e/AC-1.ac.mjs', 'show/AC-1.json')
-  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, new RegExp(`show/AC-1\\.json is a show script, and show scripts no longer go on a branch: move it to ${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/ and amend the tests commit without it`))
+  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, new RegExp(`show/AC-1\\.json is a show script, and show scripts no longer go on a branch: move it to ${esc(dir)}/ and amend the tests commit without it`))
   ana.g('rm', '-q', '--cached', 'show/AC-1.json'); ana.g('commit', '-q', '--amend', '--no-edit')
   rmSync(join(ana.cwd, 'show'), { recursive: true })
   // Only plain .json files in the folder.
@@ -1176,22 +1179,39 @@ test('show scripts are frozen off the branch: --save keeps them in a media commi
   assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /notes\.txt isn't a show script/)
   rmSync(join(dir, 'notes.txt'))
   writeFileSync(join(dir, 'AC-1.json'), JSON.stringify(SCRIPT))
+  // The media is stored before the branch is pushed: a failed push leaves it on GitHub, nothing frozen.
+  const flag = join(ana.cwd, '..', `fail-push-${Date.now()}`)
+  writeFileSync(flag, '1')
+  writeFileSync(join(ana.cwd, '.git', 'hooks', 'pre-push'), `#!/bin/sh\n[ -f "${flag}" ] && { rm -f "${flag}"; echo "network down" >&2; exit 1; }\nexit 0\n`, { mode: 0o755 })
+  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /Pushing factory-foreman\/7-slice-1 failed/)
+  assert.equal(world.media.size, 1)
   const frozen = JSON.parse(ok(await ana.run('slice', 'tests', '1', '--save', '--json')).out)
-  assert.deepEqual(frozen.show, { 'slices/1/show/AC-1.json': createHash('sha256').update(JSON.stringify(SCRIPT)).digest('hex') })
+  assert.deepEqual(frozen.show, { [KEY]: sha(JSON.stringify(SCRIPT)) })
   assert.match(frozen.showMedia, /^[0-9a-f]{40}$/)
-  assert.ok(world.media.has(`7/${frozen.showMedia}`))
-  // Nothing under show/ on the branch, and the iteration's working tree stays clean.
+  assert.deepEqual([ ...world.media.keys() ], [ `7/${frozen.showMedia}` ])
+  // Nothing under show/ on the branch, and the working tree stays clean.
   assert.doesNotMatch(f.origin('ls-tree', '-r', '--name-only', 'factory-foreman/7-slice-1'), /show/)
   assert.equal(ana.g('status', '--porcelain'), '')
 
   // Replacing needs a change: the tests commit, or the show scripts.
   const person = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: true, prompt: async () => 'y' }))
-  const replace = [ 'slice', 'tests', '1', '--save', '--replace' ]
+  const replace = [ 'slice', 'tests', '1', '--save', '--replace', '--json' ]
   assert.match((await person(...replace)).err, /still at the frozen tests [0-9a-f]{7} and the show scripts in .* are as frozen/)
+  // In the chat, the person approves what the scripts say; a swap after the prompt is refused.
+  const asks = mkdtempSync(join(tmpdir(), 'ff-asks-'))
+  const agentEnv = { CLAUDECODE: '1', FACTORY_FOREMAN_ASKS_DIR: asks, FACTORY_FOREMAN_ASK_SESSION: 's-1' }
+  const chat = (env, ...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: false, env }))
   const fixed = { ...SCRIPT, says: 'adds exactly one' }
   writeFileSync(join(dir, 'AC-1.json'), JSON.stringify(fixed))
-  const replaced = JSON.parse(ok(await person(...replace, '--json')).out)
+  const asked = JSON.parse(ok(await chat(agentEnv, ...replace, '--ask-ticket', 'toolu_1')).out)
+  assert.match(asked.summary, new RegExp(`Show scripts \\(media [0-9a-f]{7}\\):\\n  - AC-1\\.json \\(changed\\): AC-1, says "adds exactly one", sha256 ${sha(JSON.stringify(fixed)).slice(0, 12)}`))
+  writeFileSync(join(dir, 'AC-1.json'), JSON.stringify({ ...fixed, steps: [ { click: 'elsewhere' } ] }))
+  assert.match((await chat({ ...agentEnv, FACTORY_FOREMAN_ASK: asked.nonce }, ...replace)).err, /What you were asked to approve changed before it ran/)
+  writeFileSync(join(dir, 'AC-1.json'), JSON.stringify(fixed))
+  const again = JSON.parse(ok(await chat(agentEnv, ...replace, '--ask-ticket', 'toolu_2')).out)
+  const replaced = JSON.parse(ok(await chat({ ...agentEnv, FACTORY_FOREMAN_ASK: again.nonce }, ...replace)).out)
   assert.notEqual(replaced.showMedia, frozen.showMedia)
+  assert.deepEqual(replaced.replaced.map((r) => r.via), [ 'claude-code-ask' ])
   // Edited after freezing: changes nothing, the replay reads the frozen copy.
   writeFileSync(join(dir, 'AC-1.json'), JSON.stringify({ ...SCRIPT, says: 'edited later' }))
 
@@ -1200,40 +1220,114 @@ test('show scripts are frozen off the branch: --save keeps them in a media commi
   await reviewed(ana, 1)
   const replayed = []
   const run = showRun(ana, replayed)
-  // Tampered or missing at the source (here, GitHub, with no local media repo): refused before anything runs.
-  rmSync(mediaDir(ana.ctx()), { recursive: true, force: true })
-  const key = 'slices/1/show/AC-1.json'
-  world.blobs.set(`${replaced.showMedia}:${key}`, Buffer.from(JSON.stringify({ ...fixed, steps: [ { click: 'other' } ] })))
+  // A show script committed after the tests commit is refused.
+  put(ana, 'show/AC-1.json', JSON.stringify(SCRIPT))
+  commit(ana, 'sneak', 'show/AC-1.json')
+  assert.match((await run('slice', 'iterate', '1')).err, /show\/AC-1\.json is a new AC test or show script/)
+  ana.g('reset', '-q', '--hard', 'HEAD~1')
+  // Tampered in the local media repo: refused before anything runs.
+  const tampered = JSON.stringify({ ...fixed, steps: [ { click: 'other' } ] })
+  const blob = media(ana, 'rev-parse', `${replaced.showMedia}:${KEY}`)
+  const forged = execFileSync('git', [ '--git-dir', mediaDir(ana.ctx()), 'hash-object', '-w', '--stdin' ], { input: tampered, encoding: 'utf8' }).trim()
+  media(ana, 'replace', blob, forged)
   assert.match((await run('slice', 'iterate', '1')).err, /slices\/1\/show\/AC-1\.json was frozen by slice tests in media [0-9a-f]{12} and has changed/)
-  world.blobs.delete(`${replaced.showMedia}:${key}`)
+  media(ana, 'replace', '-d', blob)
+  // From GitHub, with no local media repo: tampered, gone, or never published.
+  rmSync(mediaDir(ana.ctx()), { recursive: true, force: true })
+  world.blobs.set(`${replaced.showMedia}:${KEY}`, Buffer.from(tampered))
+  assert.match((await run('slice', 'iterate', '1')).err, /slices\/1\/show\/AC-1\.json was frozen by slice tests in media [0-9a-f]{12} and has changed/)
+  world.blobs.delete(`${replaced.showMedia}:${KEY}`)
   const stored = world.media.get(`7/${replaced.showMedia}`)
-  world.media.delete(`7/${replaced.showMedia}`)
+  world.media.set(`7/${replaced.showMedia}`, { ...stored, files: [] })
   assert.match((await run('slice', 'iterate', '1')).err, /slices\/1\/show\/AC-1\.json was frozen by slice tests in media [0-9a-f]{12} and is gone/)
+  world.media.delete(`7/${replaced.showMedia}`)
+  assert.match((await run('slice', 'iterate', '1')).err, /frozen show scripts \(media [0-9a-f]{12}\) aren't published yet: run factory-foreman slice tests 1 --save again in the checkout that froze them/)
   world.media.set(`7/${replaced.showMedia}`, stored)
   assert.deepEqual(replayed, [])
   // Read back from GitHub, as frozen.
   const it = JSON.parse(ok(await run('slice', 'iterate', '1', '--json')).out)
-  assert.deepEqual(replayed, [ { path: key, script: fixed } ])
-  assert.deepEqual(it.shows.map((r) => [ r.path, r.ok ]), [ [ key, true ] ])
+  assert.deepEqual(replayed, [ { path: KEY, script: fixed } ])
+  assert.deepEqual(it.shows.map((r) => [ r.path, r.ok ]), [ [ KEY, true ] ])
   // Another checkout reads the same frozen scripts from the record.
   const slice = JSON.parse(ok(await f.ben.run('slice', 'list', '--json')).out)['1']
-  assert.deepEqual((await frozenShowScripts(f.ben.ctx(), slice)).scripts, [ { path: key, script: fixed } ])
+  assert.deepEqual((await frozenShowScripts(f.ben.ctx(), slice)).scripts, [ { path: KEY, script: fixed } ])
 })
 
-test('a slice frozen before D82 keeps replaying its committed show scripts from its tests commit, still frozen', async () => {
+test('slice tests --save publishes frozen show scripts a stopped run left unpublished', async () => {
   const f = await feature({ config: PREVIEW })
   const { ana, world } = f
   ok(await ana.run('slice', 'open', '1'))
   ana.g('switch', '-q', 'factory-foreman/7-slice-1')
-  // As an older factory-foreman froze it: the show script in the tests commit, no showMedia.
+  put(ana, 'e2e/AC-1.ac.mjs', TEST_1)
+  commit(ana, 'AC tests', 'e2e/AC-1.ac.mjs')
+  mkdirSync(join(ana.dir(), 'show', '1'), { recursive: true })
+  writeFileSync(join(ana.dir(), 'show', '1', 'AC-1.json'), JSON.stringify(SCRIPT))
+  const frozen = JSON.parse(ok(await ana.run('slice', 'tests', '1', '--save', '--json')).out)
+  world.media.delete(`7/${frozen.showMedia}`)
+  assert.match(ok(await ana.run('slice', 'tests', '1', '--save')).out, /Published slice 1's frozen show scripts/)
+  assert.ok(world.media.has(`7/${frozen.showMedia}`))
+  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, /already frozen/)
+})
+
+test('a slice with a visual AC: the brief names the folder, --save needs its show script, and agent-browser replays it from the media ref', async () => {
+  const png = Buffer.from('a wireframe')
+  const wire = 'a'.repeat(40)
+  const shape = SHAPE.replace('| AC-1 | Adding one increases the count by one | no |', '| AC-1 | Adding one increases the count by one | yes |')
+  const design = `${DESIGN.replace('## Slices', '## Visual behaviors\n- AC-1: the count shows one more.\n\n## Slices')}\n## Wireframes\n### AC-1\n![AC-1 normal, sha256:${sha(png)}](https://github.com/owner/sandbox/blob/${wire}/design/AC-1.png?raw=true)\n`
+  const f = await feature({ config: PREVIEW, shape, design, blobs: { [`${wire}:design/AC-1.png`]: png } })
+  const { ana } = f
+  ok(await ana.run('slice', 'open', '1'))
+  ana.g('switch', '-q', 'factory-foreman/7-slice-1')
+  const dir = join(ana.dir(), 'show', '1')
+  const brief = ok(await ana.run('slice', 'tests', '1')).out
+  assert.match(brief, new RegExp(`One show script per visual AC \\(AC-1\\), a JSON file in ${esc(dir)} \\(not committed`))
+  assert.match(brief, /That freezes the show scripts too/)
+  put(ana, 'e2e/AC-1.ac.mjs', TEST_1)
+  commit(ana, 'AC tests', 'e2e/AC-1.ac.mjs')
+  assert.match((await ana.run('slice', 'tests', '1', '--save')).err, new RegExp(`AC-1 is visual and has no show script in ${esc(dir)}`))
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'AC-1.json'), JSON.stringify(SCRIPT))
+  const frozen = JSON.parse(ok(await ana.run('slice', 'tests', '1', '--save', '--json')).out)
+  put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
+  commit(ana, 'counter', 'src/counter.mjs')
+  await reviewed(ana, 1)
+  // The built-in agent-browser provider replays the frozen script at base and head.
+  const seen = []
+  const replayShow = async (ctx, { scripts, shots }) => {
+    seen.push(...scripts.map((x) => `${shots.prefix} ${x.path} ${x.script.says}`))
+    const file = join(shots.dir, `${shots.prefix}-AC-1-open.png`)
+    writeFileSync(file, 'png')
+    return scripts.map(({ path, script }) => ({ path, ac: script.ac, says: script.says, ok: true, failed: null, shots: [ { path: file, moment: 'open' } ] }))
+  }
+  const it = JSON.parse(ok(await main([ 'slice', 'iterate', '1', '--json' ], () => ({ ...ana.ctx(), replayShow }))).out)
+  assert.deepEqual(seen, [ `base ${KEY} adds one`, `head ${KEY} adds one` ])
+  assert.match(it.evidence.find((e) => e.name === 'agent-browser').summary, /1 show script\(s\) replayed at base and head/)
+  // The provider refuses scripts that don't match what was frozen.
+  const { agentBrowserEvidence } = await import('../src/evidence/agent-browser.mjs')
+  const slice = { n: 1, tests: { ...frozen, show: { [KEY]: 'f'.repeat(64) } } }
+  await assert.rejects(agentBrowserEvidence.collect({ ctx: { ...ana.ctx(), replayShow }, slice, base: frozen.commit, head: frozen.commit, config: PREVIEW, top: ana.cwd, out: mkdtempSync(join(tmpdir(), 'ff-ab-')) }), /Slice 1's show scripts can't be replayed:\n {2}- slices\/1\/show\/AC-1\.json was frozen by slice tests in media [0-9a-f]{12} and has changed/)
+})
+
+// As an older factory-foreman froze it: the show script in the tests commit, no showMedia.
+async function legacySlice(f) {
+  const { ana, world } = f
+  ok(await ana.run('slice', 'open', '1'))
+  ana.g('switch', '-q', 'factory-foreman/7-slice-1')
   put(ana, 'e2e/AC-1.ac.mjs', TEST_1)
   put(ana, 'show/AC-1.json', JSON.stringify(SCRIPT))
   commit(ana, 'AC tests', 'e2e/AC-1.ac.mjs', 'show/AC-1.json')
   const tip = ana.g('rev-parse', 'HEAD')
   ana.g('push', '-q', 'origin', 'factory-foreman/7-slice-1')
-  const hash = (t) => createHash('sha256').update(t.replace(/\n$/, '')).digest('hex')
+  const hash = (t) => sha(t.replace(/\n$/, ''))
   const slice = { ...JSON.parse(ok(await ana.run('slice', 'list', '--json')).out)['1'], tests: { commit: tip, files: { 'e2e/AC-1.ac.mjs': hash(TEST_1) }, show: { 'show/AC-1.json': hash(JSON.stringify(SCRIPT)) } } }
   await world.as('ana').comment(slice.pr, recordComment('AC tests frozen (before D82).', sliceRecord(world.repo, 7, slice)), 'app')
+  return tip
+}
+
+test('a slice frozen before D82 keeps replaying its committed show scripts from its tests commit, still frozen', async () => {
+  const f = await feature({ config: PREVIEW })
+  const { ana } = f
+  await legacySlice(f)
   put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
   commit(ana, 'counter', 'src/counter.mjs')
   const replayed = []
@@ -1246,4 +1340,32 @@ test('a slice frozen before D82 keeps replaying its committed show scripts from 
   await reviewed(ana, 1)
   ok(await run('slice', 'iterate', '1'))
   assert.deepEqual(replayed, [ { path: 'show/AC-1.json', script: SCRIPT } ])
+})
+
+test('replacing a slice frozen before D82 moves its show scripts off the branch', async () => {
+  const f = await feature({ config: PREVIEW })
+  const { ana } = f
+  const old = await legacySlice(f)
+  const asked = []
+  const person = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: true, prompt: async (q) => { asked.push(q); return 'y' } }))
+  const replace = [ 'slice', 'tests', '1', '--save', '--replace', '--json' ]
+  // Still committed: refused with where they go.
+  assert.match((await person(...replace)).err, /show\/AC-1\.json is a show script, and show scripts no longer go on a branch/)
+  const dir = join(ana.dir(), 'show', '1')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'AC-1.json'), JSON.stringify(SCRIPT))
+  ana.g('rm', '-q', '--cached', 'show/AC-1.json'); ana.g('commit', '-q', '--amend', '--no-edit')
+  rmSync(join(ana.cwd, 'show'), { recursive: true })
+  const replaced = JSON.parse(ok(await person(...replace)).out)
+  assert.match(asked.join('\n'), /AC-1\.json \(new\): AC-1, says "adds one", sha256 [0-9a-f]{12}\n {2}- AC-1\.json \(removed, was on the branch\)/)
+  assert.deepEqual(Object.keys(replaced.show), [ KEY ])
+  assert.match(replaced.showMedia, /^[0-9a-f]{40}$/)
+  assert.deepEqual(replaced.replaced.map((r) => r.commit), [ old ])
+  assert.doesNotMatch(f.origin('ls-tree', '-r', '--name-only', 'factory-foreman/7-slice-1'), /show/)
+  put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
+  commit(ana, 'counter', 'src/counter.mjs')
+  await reviewed(ana, 1)
+  const replayed = []
+  ok(await showRun(ana, replayed)('slice', 'iterate', '1'))
+  assert.deepEqual(replayed, [ { path: KEY, script: SCRIPT } ])
 })
