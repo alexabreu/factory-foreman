@@ -1,0 +1,3 @@
+# Changes here can reach the App key or what the App writes, so they need the owner's review.
+/.github/ @alexabreu
+/packages/core/src/github/ @alexabreu
