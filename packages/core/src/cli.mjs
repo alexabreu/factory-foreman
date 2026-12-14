@@ -11,6 +11,7 @@ import { verify } from './approval/verify.mjs'
 import { approve } from './commands/approve.mjs'
 import { amend, checkpoint } from './commands/checkpoint.mjs'
 import { draft } from './commands/draft.mjs'
+import { feature } from './commands/feature.mjs'
 import { note } from './commands/note.mjs'
 import { review } from './commands/review.mjs'
 import { slice } from './commands/slice.mjs'
@@ -24,7 +25,7 @@ import { detectHarness, gitCommonDir, stateDir, worktreeDraftPath } from './stat
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
-export const COMMANDS = { note, draft, wireframes, review, checkpoint, amend, approve, slice, status }
+export const COMMANDS = { note, draft, wireframes, review, checkpoint, amend, approve, slice, feature, status }
 
 const HELP = `factory-foreman ${version}
 
@@ -45,6 +46,7 @@ const HELP = `factory-foreman ${version}
   slice iterate [<n>]                  checks, AC gate, review, show scripts, then push and tag
   slice merge <n>                      (a person, the same way)
   slice list
+  feature open                         open the feature PR once every slice is merged (or update it)
   status
   verify <record.json> --transcript <session.jsonl>   match a chat approval record to its tool call
 

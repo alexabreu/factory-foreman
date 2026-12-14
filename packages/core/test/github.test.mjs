@@ -442,3 +442,26 @@ test('a batch refuses a bad merge-slice write', () => {
   assert.ok(checkBatch({ version: 1, repo: 'o/r', ops: [ good ] }, 'o/r'))
   for (const bad of [ { sha: 'abc' }, { slice: 0 }, { pr: '9' }, { method: 'squash' } ]) assert.throws(() => checkBatch({ version: 1, repo: 'o/r', ops: [ { ...good, ...bad } ] }, 'o/r'), /bad (sha|slice|pr)|doesn't take: method/, JSON.stringify(bad))
 })
+
+// The feature PR in the workflow (D81): the write names only the issue; the App reads
+// and checks everything else itself (feature.test.mjs and slices.test.mjs cover that).
+test('feature-pr: the workflow builds the PR from the issue\'s records, reading the approval policy from the default branch', async () => {
+  const world = appWorld({ ops: [ { op: 'feature-pr', issue: 7 } ] })
+  const inner = world.run
+  world.run = async (args, o = {}) => {
+    const line = args.join(' ')
+    if (line === 'api repos/o/r --jq .default_branch') return 'main\n'
+    if (line.includes('/contents/factory-foreman.config.json')) return Buffer.from(JSON.stringify({ version: 1 })).toString('base64')
+    if (line.startsWith('issue view 7')) { world.calls.push({ args }); return '' }
+    return inner(args, o)
+  }
+  await assert.rejects(publishRun({ env: world.env, run: world.run, log: () => {} }), /feature-pr on #7 failed: Issue #7 doesn't exist in o\/r/)
+  assert.ok(world.calls.some((c) => c.args[0] === 'issue' && c.args[1] === 'view'))
+  assert.ok(!world.calls.some((c) => (c.args[0] === 'pr' && c.args[1] === 'create') || c.args.includes('PATCH')))
+})
+
+test('a batch refuses a feature-pr write that carries its own title or body', () => {
+  const good = { op: 'feature-pr', issue: 7 }
+  assert.ok(checkBatch({ version: 1, repo: 'o/r', ops: [ good ] }, 'o/r'))
+  for (const bad of [ { issue: 0 }, { title: 't' }, { body: 'b' } ]) assert.throws(() => checkBatch({ version: 1, repo: 'o/r', ops: [ { ...good, ...bad } ] }, 'o/r'), /bad issue|doesn't take: (title|body)/, JSON.stringify(bad))
+})

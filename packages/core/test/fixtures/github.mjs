@@ -3,6 +3,7 @@
 // `app` writes appear as the bot.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { writeFeaturePr } from '../../src/commands/feature.mjs'
 export function fakeGitHub({ repo = 'owner/sandbox', botLogin = 'foreman[bot]', permissions = {}, blobs = new Map() } = {}) {
   const issues = new Map()
   let clock = Date.parse('2026-11-10T00:00:00Z')
@@ -87,10 +88,33 @@ export function fakeGitHub({ repo = 'owner/sandbox', botLogin = 'foreman[bot]', 
           if (pr.isCrossRepository) throw new Error(`Publishing as the App stopped after 0 of 1 write(s): merge-slice on #${issue} failed: #${n} comes from a fork`)
           if (pr.isDraft) { get(n).pr.draft = false; log.push({ op: 'ready', n, by: botLogin }) }
           get(n).state = 'MERGED'
-          get(n).pr.merged = { sha, by: botLogin }
+          // A merge commit on the base, which moves there.
+          const commit = createHash('sha1').update(`merge ${n} ${sha}`).digest('hex')
+          get(n).pr.merged = { sha, by: botLogin, commit }
+          world.heads ??= new Map()
+          world.heads.set(get(n).pr.base, commit)
           log.push({ op: 'mergeSlice', issue, slice, n, sha, by: botLogin })
           return { merged: sha }
         },
+        // The App's feature-pr write runs the publish workflow's own code, as the App (D81).
+        // world.failFeature makes the next one fail, as a publish run can.
+        async featurePr({ issue }) {
+          if (world.failFeature) { world.failFeature = false; throw new Error('Publishing as the App stopped after 0 of 1 write(s): feature-pr on #7 failed: HTTP 502') }
+          const result = await writeFeaturePr(world.as(botLogin), issue, {})
+          log.push({ op: 'featurePr', n: result.pr, by: botLogin })
+          return result
+        },
+        async defaultBranch() { return 'main' },
+        async prMeta(n) {
+          const i = get(n)
+          return { author: { login: i.pr.author, type: i.pr.author === botLogin ? 'Bot' : 'User' }, mergeCommit: i.pr.merged?.commit ?? null }
+        },
+        // A branch's head: what a merge here moved it to, or the bare repo's.
+        async branchHead(branch) {
+          if (world.heads?.has(branch)) return world.heads.get(branch)
+          return world.gitDir ? spawnSync('git', [ '--git-dir', world.gitDir, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}` ], { encoding: 'utf8' }).stdout.trim() || null : null
+        },
+        async editPr(n, { title, body }) { Object.assign(get(n), { title, body }); log.push({ op: 'editPr', n, by: viewer }) },
         async markReady(n) { get(n).pr.draft = false; log.push({ op: 'ready', n, by: viewer }) },
         async setPrBase(n, base) { get(n).pr.base = base; log.push({ op: 'setPrBase', n, base, by: viewer }) },
         async addAssignee(n, login) { get(n).pr.assignees.push(login); log.push({ op: 'assign', n, login, by: viewer }) },

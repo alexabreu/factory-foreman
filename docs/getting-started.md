@@ -26,7 +26,7 @@ flowchart TB
   ci --> smm{{"Allow: slice merge k"}}
   smm --> sm
   sm -- "more slices" --> so
-  sm -- "last slice" --> fp["Feature PR to the default branch<br/>(not built: you open it)"]
+  sm -- "last slice" --> fp["The App opens the feature PR<br/>to the default branch"]
   fp --> done([Merged through your repo's review])
   sb -. change your mind .-> am["Amend Shape or Design, with a reason"]
   am --> ar[Reviewers]
@@ -107,7 +107,8 @@ login. If CI is green, the App merges exactly that head into its base, and the s
 right base. If CI isn't green yet, nothing merges. When it is, the agent runs `factory-foreman slice merge 1` and
 you tap Allow again. A teammate's approval of the PR on GitHub counts the same.
 
-Then slice 2, and so on. `factory-foreman status` and `factory-foreman slice list` show where things are.
+Then slice 2, and so on. `factory-foreman status` and `factory-foreman slice list` show where things are. When
+the last slice merges, the App opens the feature PR (section 6).
 
 ## 5. Changing your mind
 
@@ -131,7 +132,19 @@ Shape amendment, the Design is amended against it before new slices open.
 
 ## 6. The feature PR
 
-Not built yet. When the last slice merges, `factory-foreman/212` holds the whole feature. Today you open its pull
-request into your default branch yourself and merge it through your repo's normal review, on GitHub. The agent
-can't merge it for you: the merge prompt refuses factory-foreman branches. The planned whole-feature review and its
-Verification artifact are in [thin-runner.md](thin-runner.md).
+When the last slice merges, `factory-foreman/212` holds the whole feature, and the App opens its pull request into
+your default branch. Its description is written for your team's review, short:
+
+- the problem, from the approved Shape, and links to the approved Shape and Design;
+- each decision, with why it was made and what else was considered;
+- **What it looks like:** for each visual criterion, the before and after screenshots from the final iteration of
+  the slice that owns it;
+- the slices, each linked to its merged PR, and "Closes #212".
+
+If the PR didn't open (the merge says why), or you want it brought up to date, the agent runs
+`factory-foreman feature open`. It refuses while any slice isn't merged, and won't rewrite a PR from the branch that
+someone else opened.
+
+Merge it through your repo's normal review, on GitHub. The agent can't merge it for you: the merge prompt refuses
+factory-foreman branches. The planned whole-feature review and its Verification artifact are in
+[thin-runner.md](thin-runner.md).

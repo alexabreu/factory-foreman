@@ -23,7 +23,7 @@ flowchart TB
   end
   subgraph target["Target repo on GitHub"]
     issue["Issue: body, artifacts, comments"]
-    prs["Slice branches and PRs"]
+    prs["Slice branches and PRs,<br/>the feature PR"]
     refs["Hidden refs:<br/>publish batches, media"]
   end
   person <--> harness
@@ -36,7 +36,7 @@ flowchart TB
   cli -- "person's gh login: batch and media blobs" --> refs
   cli -- "dispatch (repo, ref, sha)" --> wf
   wf -- "App token, target repo only" --> issue
-  wf -- "slice records" --> prs
+  wf -- "slice records, merges,<br/>the feature PR" --> prs
   wf --> refs
 ```
 
@@ -89,6 +89,8 @@ sequenceDiagram
   P->>X: Allow
   X->>C: approve slice 1
   C->>G: as the person: slice approval, and the merge if CI is already green
+  Note over C,G: after the last slice's merge
+  C->>G: as the App: the feature PR into the default branch
 ```
 
 1. **Shape** says what the feature must do: a lead, the problem, who it's for, what's out of scope, and a table of
@@ -115,6 +117,14 @@ sequenceDiagram
    `sharedFiles`) and line budget, the review is saved, the configured checks pass, the AC gate passes, every show
    script replays and every evidence provider succeeds. If CI isn't green yet when the person approves a slice, they
    merge it later with `slice merge`, with another Allow.
+5. **Feature PR.** Once every slice of the Design is merged, the App opens the feature PR from `factory-foreman/<n>` into
+   the default branch (`src/commands/feature.mjs`, D81). Its body is for the team's review: the problem, the approved
+   Shape and Design, each decision with its why and what else was considered, the before and after of each visual
+   criterion from the final iteration of the slice that owns it, and the slices with their PRs. `feature open`
+   opens it, or brings up to date the one the App opened, by hand; it refuses while a slice isn't merged. The
+   feature-pr write names only the issue: the workflow checks, as the App, that every slice was merged and recorded
+   by the App and that the branch is at the last one's merge, and builds the title and body from the issue's trusted
+   records itself. The team's review merges it.
 
 ## The AC gate
 
@@ -149,6 +159,7 @@ itself.
 | Checkpoint and slice records | Hidden JSON in comments on the issue and slice PRs | The App |
 | Approvals | Hidden JSON in comments | The person's own `gh` login |
 | Slice branches, PRs, iteration tags, merges | The target repo | The person's own `gh` login |
+| The feature PR | `factory-foreman/<n>` into the default branch | The App |
 | Wireframes and slice evidence | Commits with no parent under `refs/factory-foreman/media/<n>/<commit>` (D66) | The App |
 | Publish batches and results | Blobs and commits under `refs/factory-foreman/publish/<id>/` | Person uploads, App writes the result |
 | Drafts, the notes log, saved reviews, `slices.json`, capture markers | `.factory-foreman/<n>/` in the working tree, ignored by itself | The CLI, locally |
@@ -244,7 +255,7 @@ captures nothing.
 | Folder | What's in it |
 | --- | --- |
 | `src/cli.mjs`, `src/args.mjs` | The command table, argument parsing, flushing queued App writes on exit |
-| `src/commands/` | The commands: note, draft, wireframes, review, checkpoint and amend (`checkpoint.mjs`), approve, slice, status |
+| `src/commands/` | The commands: note, draft, wireframes, review, checkpoint and amend (`checkpoint.mjs`), approve, slice, feature, status |
 | `src/steps/structure.mjs`, `src/steps/changes.mjs` | Parsing and checking Shape and Design drafts; an amendment's "Changed since" block |
 | `src/review/` | Reviewer briefs, settlements, review rounds |
 | `src/issue/` | Records and trust, issue body sections, the Decisions artifact |
@@ -263,5 +274,5 @@ captures nothing.
 
 These are decided but not in the code; [thin-runner.md](thin-runner.md) plans them for M1 to M4: provenance per
 step (D8, D9), sync of GitHub comments back into the session (D1), `doctor` (D32), an artifact per slice (D35), the
-whole-feature review and Verification artifact (D2), PRs authored by the App (D31), `gh stack`, and a second
+whole-feature review and Verification artifact (D2), slice PRs authored by the App (D31), `gh stack`, and a second
 opinion on every slice (D49).
