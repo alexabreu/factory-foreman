@@ -18,6 +18,9 @@ What changed for you in each version, newest first. Decision ids (D76) point to 
 - When the last slice merges, the App opens the feature PR into your default branch (D81): the problem, the
   approved Shape and Design, each decision with its why and what was considered, before and after screenshots
   for each visual criterion, and the slices. `factory-foreman feature open` opens or updates it by hand.
+- Show scripts no longer go on your branches (D82). The test engineer writes them in
+  `.factory-foreman/<issue>/show/<slice>/`, and `slice tests --save` freezes them in the App's hidden media ref.
+  A tests commit with show scripts in it is refused with where to move them; slices frozen before keep working.
 - The AC gate counts a test id as already in the base only when a source or test file names it. Show scripts and
   factory-foreman's own files no longer count.
 - A test that imports a package while the repo has no `node_modules` is refused with "install them first", not as

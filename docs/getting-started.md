@@ -101,8 +101,9 @@ Slices go in order. For slice 1:
 1. `factory-foreman slice open 1` cuts `factory-foreman/212-slice-1` and opens a draft PR on `factory-foreman/212`,
    pinned to the approved Shape and Design and assigned to you.
 2. `factory-foreman slice tests 1` briefs the test engineer, which writes the slice's tests from the Shape and
-   Design only. `slice tests 1 --save` freezes them, but only if each one fails at the slice's base for a reason
-   the slice will fix. A test that already passes, or fails for some other reason, is refused.
+   Design only, and a show script per visual criterion, which it keeps in `.factory-foreman/212/show/1/` (never
+   on the branch). `slice tests 1 --save` freezes them, but only if each test fails at the slice's base for a
+   reason the slice will fix. A test that already passes, or fails for some other reason, is refused.
 3. The agent builds the slice inside its files. `factory-foreman slice review 1` briefs the code reviewer; you
    settle the findings as before.
 4. `factory-foreman slice iterate` is the tests gate. It refuses unless the frozen tests are unchanged, the diff

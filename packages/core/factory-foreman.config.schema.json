@@ -114,6 +114,7 @@
         "show": {
           "type": "object",
           "additionalProperties": false,
+          "description": "Where show scripts used to be committed. They stay off branches now (D82): a tests commit with a file matching these is refused with where to move it, and the AC gate doesn't count a test id these files name as being in the base.",
           "properties": { "files": { "oneOf": [ { "type": "null" }, { "$ref": "#/$defs/globs" } ] } }
         }
       }

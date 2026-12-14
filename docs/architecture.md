@@ -115,7 +115,10 @@ sequenceDiagram
    slice below. Its acceptance tests are written first, from the Shape and Design only, and frozen. `slice
    iterate` refuses unless the frozen tests are unchanged, the diff stays inside the slice's files (plus
    `sharedFiles`) and line budget, the review is saved, the configured checks pass, the AC gate passes, every show
-   script replays and every evidence provider succeeds. If CI isn't green yet when the person approves a slice, they
+   script replays and every evidence provider succeeds. Show scripts never go on a branch (D82): the test engineer
+   writes them in `.factory-foreman/<n>/show/<k>/`, `slice tests --save` freezes them into a media commit under
+   `slices/<k>/show/` and the slice record pins it and each script's hash; replays read them from there
+   (`src/slices/frozen-show.mjs`) and refuse one that's missing or changed. If CI isn't green yet when the person approves a slice, they
    merge it later with `slice merge`, with another Allow.
 5. **Feature PR.** Once every slice of the Design is merged, the App opens the feature PR from `factory-foreman/<n>` into
    the default branch (`src/commands/feature.mjs`, D81). Its body is for the team's review: the problem, the approved
@@ -160,7 +163,7 @@ itself.
 | Approvals | Hidden JSON in comments | The person's own `gh` login |
 | Slice branches, PRs, iteration tags, merges | The target repo | The person's own `gh` login |
 | The feature PR | `factory-foreman/<n>` into the default branch | The App |
-| Wireframes and slice evidence | Commits with no parent under `refs/factory-foreman/media/<n>/<commit>` (D66) | The App |
+| Wireframes, frozen show scripts and slice evidence | Commits with no parent under `refs/factory-foreman/media/<n>/<commit>` (D66, D82) | The App |
 | Publish batches and results | Blobs and commits under `refs/factory-foreman/publish/<id>/` | Person uploads, App writes the result |
 | Drafts, the notes log, saved reviews, `slices.json`, capture markers | `.factory-foreman/<n>/` in the working tree, ignored by itself | The CLI, locally |
 | Approval tickets | `~/.factory-foreman/asks`, one-time, 10 minutes | The CLI, locally |
