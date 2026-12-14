@@ -142,6 +142,19 @@ export function createGitHub({ repo, run: gh, publish = null, botLogin }) {
       return result
     },
 
+    // The App opens the feature PR, or updates the one open (D81); waits for its number.
+    async featurePr({ issue, title, body }) {
+      const done = app({ op: 'feature-pr', issue, title, body })
+      await publish.flush()
+      const result = await done
+      if (!Number.isInteger(result?.pr)) throw new Error(`The publish run didn't report the feature PR of #${issue}.`)
+      return result
+    },
+
+    async editPr(n, { title, body }) {
+      await run([ 'api', '-X', 'PATCH', `repos/${repo}/pulls/${n}`, '--input', '-' ], { input: JSON.stringify({ title, body }) })
+    },
+
     async markReady(n) {
       await run([ 'pr', 'ready', String(n), ...R ])
     },

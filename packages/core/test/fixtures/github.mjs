@@ -91,6 +91,20 @@ export function fakeGitHub({ repo = 'owner/sandbox', botLogin = 'foreman[bot]', 
           log.push({ op: 'mergeSlice', issue, slice, n, sha, by: botLogin })
           return { merged: sha }
         },
+        // The App opens the feature PR into the default branch (main here), or updates the open one (D81).
+        async featurePr({ issue, title, body }) {
+          const head = `factory-foreman/${issue}`
+          const open = [ ...issues.values() ].find((x) => x.pr?.head === head && x.state === 'OPEN')
+          if (open) {
+            Object.assign(open, { title, body })
+            log.push({ op: 'featurePr', n: open.number, by: botLogin })
+            return { pr: open.number, base: open.pr.base, opened: false }
+          }
+          const number = Math.max(0, ...issues.keys()) + 1
+          issues.set(number, { number, title, body, url: `https://github.com/${repo}/pull/${number}`, state: 'OPEN', comments: [], artifacts: [], pr: { head, base: 'main', draft: false, author: botLogin, reviews: [], assignees: [], merged: null } })
+          log.push({ op: 'featurePr', n: number, by: botLogin })
+          return { pr: number, base: 'main', opened: true }
+        },
         async markReady(n) { get(n).pr.draft = false; log.push({ op: 'ready', n, by: viewer }) },
         async setPrBase(n, base) { get(n).pr.base = base; log.push({ op: 'setPrBase', n, base, by: viewer }) },
         async addAssignee(n, login) { get(n).pr.assignees.push(login); log.push({ op: 'assign', n, login, by: viewer }) },

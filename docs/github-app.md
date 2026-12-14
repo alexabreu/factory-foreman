@@ -105,4 +105,5 @@ For whoever owns `alexabreu/factory-foreman`:
 - **Who can publish.** Only people with write access to this repo, as above.
 - **What the App doesn't do yet.** Slice branches and pull requests still go out under the person's login. The
   App merges each slice after the person's Allow (D68), reading `requireSecondApprover` from the default branch,
-  so protect that branch; authoring slice and feature PRs (D31) is decided, not built.
+  so protect that branch. It opens the feature PR once the last slice merges (D81); authoring slice PRs (D31) is
+  decided, not built.

@@ -34,6 +34,7 @@ the hooks, the skill and the reviewer agents:
 | `approve slice <n>` | A person approves the slice PR's head (they can't on GitHub if they opened it) and it merges once CI is green |
 | `slice merge <n>` | A person merges the slice once its PR is approved at the head and CI is green |
 | `slice list` | Each slice: state, PR, owner, iterations and pinned versions |
+| `feature open` | Once every slice is merged, the App opens the feature PR into the default branch, or updates it (the last slice's merge does this itself) |
 | `status` | Each step's latest and approved version, open blocking questions, and slices (stale ones flagged) |
 
 Every issue command takes `--issue <n>`, or reads it from a `factory-foreman/<n>`
@@ -69,8 +70,8 @@ workflow run, about a minute, and the command waits for it. Commands check
 what they post as they go, so a checkpoint takes about five runs: several
 minutes.
 
-The workflow writes only the issue body, comments, issue artifacts and media
-commits (see Wireframes), only for
+The workflow writes only the issue body, comments, issue artifacts, media
+commits (see Wireframes), slice merges and the feature PR, only for
 someone who can write to the target repo, and each batch only once. Starting it
 needs write access to the publisher repo, so today only its owner can publish.
 Anyone who can push to the publisher's `main` can change the workflow that
@@ -299,6 +300,18 @@ approval is a warning; once approved, slices pinned below it show as stale in
 The rules a slice is held to (tests, checks, budgets, `sharedFiles`,
 reviewers) are read from the config at the slice's base, so a slice can't
 loosen them for itself.
+
+**The feature PR** (D81). When the Design's last slice merges, the App opens
+a pull request from `factory-foreman/<issue>` into the repo's default branch.
+Its body: the problem (the approved Shape's first Problem paragraph), links to
+the approved Shape and Design, each decision from the Decisions artifact with
+its why and what else was considered (approval rows left out), the before and
+after screenshot of each visual criterion from the final iteration of the slice
+that owns it (the last of each side its comment shows), the slices with their
+PRs, and `Closes #<issue>`. If that doesn't happen, `feature open` does it, and
+running it again updates the open PR's title and body. It refuses while a slice
+isn't merged, or once the feature PR is merged. The App never merges it: the
+repo's own review does.
 
 **The AC gate** checks the slice's base and head out into a temporary folder
 outside the repo (through a temporary index, only reading `.git`), links the

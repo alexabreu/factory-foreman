@@ -442,3 +442,47 @@ test('a batch refuses a bad merge-slice write', () => {
   assert.ok(checkBatch({ version: 1, repo: 'o/r', ops: [ good ] }, 'o/r'))
   for (const bad of [ { sha: 'abc' }, { slice: 0 }, { pr: '9' }, { method: 'squash' } ]) assert.throws(() => checkBatch({ version: 1, repo: 'o/r', ops: [ { ...good, ...bad } ] }, 'o/r'), /bad (sha|slice|pr)|doesn't take: method/, JSON.stringify(bad))
 })
+
+// The feature PR in the workflow (D81): the issue branch into the default branch, opened or updated as the App.
+function featureWorld({ prs = [] } = {}) {
+  const op = { op: 'feature-pr', issue: 7, title: 'Counter (#7)', body: 'Closes #7' }
+  const world = appWorld({ ops: [ op ] })
+  const inner = world.run
+  world.run = async (args, o = {}) => {
+    const line = args.join(' ')
+    if (line === 'api repos/o/r --jq .default_branch') return 'main\n'
+    if (line.startsWith('pr list')) return JSON.stringify(prs)
+    if (line.startsWith('pr create') || line.startsWith('api -X PATCH repos/o/r/pulls/')) { world.calls.push({ args, input: o.input }); return line.startsWith('pr create') ? 'https://github.com/o/r/pull/30\n' : '{}' }
+    return inner(args, o)
+  }
+  return world
+}
+
+test('feature-pr: the App opens the issue branch into the default branch, or updates the open one; never a merged or misdirected one', async () => {
+  const opened = featureWorld()
+  assert.deepEqual((await publishRun({ env: opened.env, run: opened.run, log: () => {} })).results, [ { op: 'feature-pr', pr: 30, base: 'main', opened: true } ])
+  const create = opened.calls.find((c) => c.args[0] === 'pr' && c.args[1] === 'create')
+  assert.deepEqual(create.args.slice(0, 10), [ 'pr', 'create', '-R', 'o/r', '--head', 'factory-foreman/7', '--base', 'main', '--title', 'Counter (#7)' ])
+  assert.ok(!create.args.includes('--draft'))
+  assert.equal(create.input, 'Closes #7')
+  const open = featureWorld({ prs: [ { number: 31, state: 'OPEN', baseRefName: 'main', isCrossRepository: false } ] })
+  assert.deepEqual((await publishRun({ env: open.env, run: open.run, log: () => {} })).results, [ { op: 'feature-pr', pr: 31, base: 'main', opened: false } ])
+  assert.deepEqual(JSON.parse(open.calls.find((c) => c.args.includes('PATCH')).input), { title: 'Counter (#7)', body: 'Closes #7' })
+  for (const [ prs, why ] of [
+    [ [ { number: 31, state: 'MERGED', baseRefName: 'main', isCrossRepository: false } ], /factory-foreman\/7 was already merged \(#31\)/ ],
+    [ [ { number: 31, state: 'OPEN', baseRefName: 'develop', isCrossRepository: false } ], /#31 is factory-foreman\/7 into develop, not main/ ],
+  ]) {
+    const world = featureWorld({ prs })
+    await assert.rejects(publishRun({ env: world.env, run: world.run, log: () => {} }), why)
+    assert.ok(!world.calls.some((c) => c.args[1] === 'create' || c.args.includes('PATCH')), String(why))
+  }
+  // A fork's PR from a branch of the same name isn't the feature PR: a new one opens.
+  const fork = featureWorld({ prs: [ { number: 32, state: 'OPEN', baseRefName: 'main', isCrossRepository: true } ] })
+  assert.equal((await publishRun({ env: fork.env, run: fork.run, log: () => {} })).results[0].pr, 30)
+})
+
+test('a batch refuses a bad feature-pr write', () => {
+  const good = { op: 'feature-pr', issue: 7, title: 't', body: 'b' }
+  assert.ok(checkBatch({ version: 1, repo: 'o/r', ops: [ good ] }, 'o/r'))
+  for (const bad of [ { title: '' }, { title: 'x'.repeat(257) }, { body: 'x'.repeat(70_000) }, { base: 'main' } ]) assert.throws(() => checkBatch({ version: 1, repo: 'o/r', ops: [ { ...good, ...bad } ] }, 'o/r'), /bad (title|body)|doesn't take: base/, JSON.stringify(bad))
+})

@@ -8,6 +8,9 @@ What changed for you in each version, newest first. Decision ids (D76) point to 
   Capture asks for both, `note` takes `--why` and `--considered`, and you see and can edit both when you keep,
   edit or drop a note (`note --edit <id> --why "…"`). The Decisions table gains Why and Considered columns;
   rows written before keep their place, with those cells empty.
+- When the last slice merges, the App opens the feature PR into your default branch (D81): the problem, the
+  approved Shape and Design, each decision with its why and what was considered, before and after screenshots
+  for each visual criterion, and the slices. `factory-foreman feature open` opens or updates it by hand.
 - The AC gate counts a test id as already in the base only when a source or test file names it. Show scripts and
   factory-foreman's own files no longer count.
 - A test that imports a package while the repo has no `node_modules` is refused with "install them first", not as

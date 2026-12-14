@@ -2,7 +2,7 @@
 # writes in the target repo under refs/factory-foreman/publish/<id>/batch with the
 # developer's own login, then dispatches this workflow. It mints an App token for the
 # target repo alone, checks the dispatcher can write there, and makes the batch's
-# writes (issue body, comments, issue artifacts, media, slice merges) as the App. A
+# writes (issue body, comments, issue artifacts, media, slice merges, the feature PR) as the App. A
 # slice merge's approval is checked again here before the App merges it. See
 # packages/core/src/github/publish-run.mjs.
 #
@@ -58,7 +58,7 @@ jobs:
           owner: ${{ env.OWNER }}
           repositories: ${{ env.NAME }}
           # Only what a batch needs: issue bodies, comments and artifacts; the batch and result refs;
-          # reading a slice PR and its reviews, and merging it.
+          # reading a slice PR and its reviews, and merging it; opening or updating the feature PR.
           permission-issues: write
           permission-pull-requests: write
           permission-contents: write
