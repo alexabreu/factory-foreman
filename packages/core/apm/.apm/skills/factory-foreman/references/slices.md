@@ -14,17 +14,20 @@ first and are frozen; the code then has to make them pass.
      file's name, finding elements only by the contracts' test ids and
      importing only the files the contracts name. They can go in an existing
      test file: there only the tests you add must fail at base;
-   - one show script per visual AC: `{ "ac": "AC-1", "says": "…", "url": "/",
+   - one show script per visual AC, a JSON file in
+     `.factory-foreman/<issue>/show/<n>/` (ignored: show scripts never go on
+     a branch): `{ "ac": "AC-1", "says": "…", "url": "/",
      "steps": [ { "fill": "<test id>", "text": "…" }, { "click": "<test id>" } ] }`.
      Where a contract's test id is a control's accessible name, a fill, click
      or check step takes `{ "role": "button", "name": "<that name>" }`, and a
      wait also takes milliseconds (`{ "wait": 15000 }`) for an app that loads
      before its controls exist. The url is the page the app shows on its own: for a
      Storybook story, its `iframe.html?id=…` page, not the manager.
-   Commit those files, and only those, as one commit. Then
-   `factory-foreman slice tests <n> --save` freezes them. Never edit them after,
-   with one exception: if a frozen test turns out wrong before any build commit
-   is pushed, amend the tests commit and ask the person to replace them: they
+   Commit the test files, and only those, as one commit. Then
+   `factory-foreman slice tests <n> --save` freezes them, and the show scripts
+   with them (kept off the branch, in the App's hidden media ref). Never edit
+   them after, with one exception: if a frozen test or show script turns out wrong before any build commit
+   is pushed, amend the tests commit (or change the show script) and ask the person to replace them: they
    confirm `factory-foreman slice tests --replace <n> --save`, in that order (run
    it as one plain command and they tap Allow, or Approve in Codex, when asked;
    in a headless run they run it in a terminal). It goes

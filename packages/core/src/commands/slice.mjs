@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildMedia, evidenceFolder, publishMedia } from '../media/media.mjs'
+import { buildMedia, evidenceFolder, localMedia, publishMedia } from '../media/media.mjs'
 import { CONFIG_FILE, loadConfig } from '../config/load.mjs'
 import { evidenceSection, loadProviders } from '../evidence/providers.mjs'
 import { Refusal } from '../errors.mjs'
@@ -25,6 +25,7 @@ import { runChecks } from '../slices/checks.mjs'
 import { acGate } from '../slices/gate.mjs'
 import { GREEN, ciRan, sliceMergeGate } from '../slices/merge-gate.mjs'
 import { acsIn, issueBranch, iterationTag, sliceBranch, slicePlan } from '../slices/plan.mjs'
+import { draftShowScripts, frozenShowScripts, isLegacy, showDir, showFolder } from '../slices/frozen-show.mjs'
 import { SET_PREVIEW, checkShowScript, replayShowScripts } from '../slices/show.mjs'
 import { loadSlice, postSliceRecord, writeSlice } from '../slices/state.mjs'
 import { inCodexSandbox } from '../state/local.mjs'
@@ -43,11 +44,11 @@ export function sliceNumber(raw, sub, usage = `slice ${sub}`) {
   return Number(raw)
 }
 
-function requireTestConfig(config, plan) {
+function requireTestConfig(config) {
   const ac = config.tests?.ac ?? {}
-  const missing = [ !ac.files?.length && 'tests.ac.files', !ac.run?.length && 'tests.ac.run', plan?.visual.length && !config.tests?.show?.files?.length && 'tests.show.files' ].filter(Boolean)
+  const missing = [ !ac.files?.length && 'tests.ac.files', !ac.run?.length && 'tests.ac.run' ].filter(Boolean)
   if (missing.length) {
-    throw new Refusal(`Slices need to know where the AC tests are and how to run them: set ${missing.join(', ')} in ${CONFIG_FILE}, for example:\n  "tests": { "ac": { "files": ["e2e/**/*.e2e.ts"], "run": ["npx", "playwright", "test"] }, "show": { "files": ["show/**/*.json"] } }\nThe runner gets the AC test files as arguments and must write JUnit XML where evidence.reports finds it.`)
+    throw new Refusal(`Slices need to know where the AC tests are and how to run them: set ${missing.join(', ')} in ${CONFIG_FILE}, for example:\n  "tests": { "ac": { "files": ["e2e/**/*.e2e.ts"], "run": ["npx", "playwright", "test"] } }\nThe runner gets the AC test files as arguments and must write JUnit XML where evidence.reports finds it.`)
   }
 }
 
@@ -161,7 +162,7 @@ async function open(ctx, { positionals }) {
   }
   // The slice is held to the config at its base: check it before anything is
   // pushed or opened, so a missing setting doesn't strand a branch or a PR.
-  requireTestConfig(await configAt(ctx, baseSha), plan)
+  requireTestConfig(await configAt(ctx, baseSha))
   if (unpushed) {
     await git(ctx, [ 'push', '--quiet', 'origin', `refs/heads/${baseBranch}:refs/heads/${baseBranch}` ], `Pushing ${baseBranch}`)
     baseSha = await remoteSha(ctx, baseBranch)
@@ -207,7 +208,7 @@ async function open(ctx, { positionals }) {
 }
 
 // ── tests ───────────────────────────────────────────────────────────────────
-function testsBrief({ n, s, plan, shapeBody, designBody, pinned, config }) {
+function testsBrief({ n, s, plan, shapeBody, designBody, pinned, config, dir }) {
   return [
     `You are the test-verification-engineer. Write the acceptance tests for slice ${s} of issue #${n}, before any of its code exists. Read only the approved Shape (${pinned.shape.version}) and Design (${pinned.design.version}) below; don't read or assume the implementation.`,
     '',
@@ -218,8 +219,8 @@ function testsBrief({ n, s, plan, shapeBody, designBody, pinned, config }) {
     `- At least one test per AC, with the AC id in the test's title, e.g. test('${plan.acs[0]}: …'). Test files match ${config.tests.ac.files.join(', ')}.`,
     '- Find elements only by the contracts\' test ids; import only the files the contracts name.',
     '- Each AC test must fail before the slice is built for a reason the slice fixes (in a file the base already has, only the tests you add; its earlier tests must still pass): an assertion, an import of a file the slice adds, or waiting for a test id its contract adds. A test that passes now, or fails any other way, is refused when you freeze.',
-    plan.visual.length ? `- One show script per visual AC (${plan.visual.join(', ')}), a JSON file matching ${config.tests.show.files.join(', ')}: { "ac": "AC-n", "says": "what a reviewer sees", "url": "/", "steps": [ { "fill": "<test id>", "text": "…" }, { "click": "<test id>" }, { "check": "<test id>" }, { "select": "<test id>", "value": "…" }, { "wait": "<test id>" } ] }. Where a contract's test id is a control's accessible name, a fill, click or check step takes { "role": "button", "name": "<that name>" }; a wait also takes milliseconds, e.g. { "wait": 15000 }, for an app that loads before its controls exist. The url is the page the app shows on its own (a Storybook story: its iframe.html?id=… page).` : '- This slice has no visual AC, so no show scripts.',
-    `- Commit only these test and show-script files, as one commit on the slice branch, then run: factory-foreman slice tests ${s} --save`,
+    plan.visual.length ? `- One show script per visual AC (${plan.visual.join(', ')}), a JSON file in ${dir} (not committed: show scripts never go on a branch; that folder is ignored, and slice tests --save freezes them off the branch, by the App): { "ac": "AC-n", "says": "what a reviewer sees", "url": "/", "steps": [ { "fill": "<test id>", "text": "…" }, { "click": "<test id>" }, { "check": "<test id>" }, { "select": "<test id>", "value": "…" }, { "wait": "<test id>" } ] }. Where a contract's test id is a control's accessible name, a fill, click or check step takes { "role": "button", "name": "<that name>" }; a wait also takes milliseconds, e.g. { "wait": 15000 }, for an app that loads before its controls exist. The url is the page the app shows on its own (a Storybook story: its iframe.html?id=… page).` : '- This slice has no visual AC, so no show scripts.',
+    `- Commit only the test files, as one commit on the slice branch, then run: factory-foreman slice tests ${s} --save${plan.visual.length ? '. That freezes the show scripts too: editing them afterwards changes nothing, and only slice tests --replace swaps them' : ''}`,
     '',
     `<shape version="${pinned.shape.version}">`, withoutChanges(shapeBody).trim(), '</shape>',
     '',
@@ -237,10 +238,10 @@ async function tests(ctx, { positionals, flags, argv = [] }) {
   if (isStale(slice, pinned)) throw new Refusal(`Slice ${s} is pinned to Shape ${slice.pinned.shape.version} and Design ${slice.pinned.design.version}, but the approved ones are ${pinned.shape.version} and ${pinned.design.version}. It's stale: its tests would be written against the wrong versions.`)
   const config = await configAt(ctx, slice.base.sha)
   const plan = slicePlan({ shape, design }, s)
-  requireTestConfig(config, plan)
+  requireTestConfig(config)
   if (!flags.save) {
     if (slice.tests) throw new Refusal(`Slice ${s}'s AC tests are frozen (${short(slice.tests.commit)}).`)
-    const brief = testsBrief({ n, s, plan, shapeBody, designBody, pinned, config })
+    const brief = testsBrief({ n, s, plan, shapeBody, designBody, pinned, config, dir: showDir(ctx, s) })
     return { out: `=== test-verification-engineer (run as a subagent: the test-verification-engineer agent) ===\n${brief}`, json: { slice: s, brief } }
   }
 
@@ -260,38 +261,51 @@ async function tests(ctx, { positionals, flags, argv = [] }) {
   if ((await currentBranch(ctx)) !== slice.branch) throw new Refusal(`Switch to ${slice.branch} first.`)
   const tip = await head(ctx)
   const commits = (await git(ctx, [ 'rev-list', `${slice.start}..${tip}` ], 'Listing the slice\'s commits')).split('\n').filter(Boolean)
-  if (replacing && tip === slice.tests.commit) throw new Refusal(`${slice.branch} is still at the frozen tests ${short(tip)}: amend the tests commit, then replace.`)
+  // Show scripts wait in the ignored state folder, never on the branch (D82).
+  const drafts = draftShowScripts(ctx, s)
+  const showHashes = Object.fromEntries(drafts.files.map((f) => [ f.key, f.hash ]))
+  // A slice frozen before D82 with committed show scripts always counts as changed: they move off the branch.
+  const sameShow = replacing && !(isLegacy(slice.tests) && Object.keys(slice.tests.show ?? {}).length) && JSON.stringify(showHashes) === JSON.stringify(slice.tests.show ?? {})
+  if (replacing && tip === slice.tests.commit && sameShow) throw new Refusal(`${slice.branch} is still at the frozen tests ${short(tip)} and the show scripts in ${drafts.dir} are as frozen: amend the tests commit or change the show scripts, then replace.`)
   if (commits.length !== 1) throw new Refusal(`The AC tests must be the slice's first commit, alone: ${slice.branch} has ${commits.length} commit(s) since it was opened. ${commits.length ? 'Squash the tests into one commit with nothing else in it.' : 'Commit the tests first.'}`)
   const files = await changedFiles(ctx, slice.start, tip)
   const acGlobs = config.tests.ac.files
   const showGlobs = config.tests.show?.files ?? []
-  const problems = []
-  for (const f of files) if (!matchesAny(f, acGlobs) && !matchesAny(f, showGlobs)) problems.push(`${f} isn't an AC test (${acGlobs.join(', ')}) or a show script (${showGlobs.join(', ') || 'none configured'}); the tests commit holds only those.`)
+  const problems = [ ...drafts.problems ]
+  for (const f of files) {
+    // A repo from before D82 that still commits its show scripts is told where they go now.
+    if (matchesAny(f, showGlobs) && !matchesAny(f, acGlobs)) problems.push(`${f} is a show script, and show scripts no longer go on a branch: move it to ${drafts.dir}/ and amend the tests commit without it; slice tests --save freezes it from there.`)
+    else if (!matchesAny(f, acGlobs)) problems.push(`${f} isn't an AC test (${acGlobs.join(', ')}); the tests commit holds only those.`)
+  }
   const deleted = await changedFiles(ctx, slice.start, tip, 'D')
   for (const f of deleted) problems.push(`${f} is deleted; the tests commit only adds or changes tests.`)
   const testFiles = files.filter((f) => matchesAny(f, acGlobs) && !deleted.includes(f))
-  const showFiles = files.filter((f) => matchesAny(f, showGlobs) && !matchesAny(f, acGlobs) && !deleted.includes(f))
-  const contents = Object.fromEntries(await Promise.all([ ...testFiles, ...showFiles ].map(async (f) => [ f, await git(ctx, [ 'show', `${tip}:${f}` ], `Reading ${f}`) ])))
+  const contents = Object.fromEntries(await Promise.all(testFiles.map(async (f) => [ f, await git(ctx, [ 'show', `${tip}:${f}` ], `Reading ${f}`) ])))
   if (!testFiles.length) problems.push('The commit has no AC test files.')
   const covered = new Set(testFiles.flatMap((f) => [ ...acsIn(contents[f], f) ]))
   for (const ac of plan.acs) if (!covered.has(ac)) problems.push(`${ac} has no test: put "${ac}" in a test's title (or the file's name).`)
   const shown = new Set()
-  for (const f of showFiles) {
+  for (const { path, bytes } of drafts.files) {
     let script
-    try { script = JSON.parse(contents[f]) } catch (error) { problems.push(`${f} isn't JSON: ${error.message}`); continue }
+    try { script = JSON.parse(String(bytes)) } catch (error) { problems.push(`${path} isn't JSON: ${error.message}`); continue }
     const bad = checkShowScript(script)
-    if (bad.length) problems.push(`${f}: ${bad.join('; ')}.`)
-    else if (!plan.acs.includes(script.ac)) problems.push(`${f} shows ${script.ac}, which slice ${s} doesn't own.`)
+    if (bad.length) problems.push(`${path}: ${bad.join('; ')}.`)
+    else if (!plan.acs.includes(script.ac)) problems.push(`${path} shows ${script.ac}, which slice ${s} doesn't own.`)
     else shown.add(script.ac)
   }
-  for (const ac of plan.visual) if (!shown.has(ac)) problems.push(`${ac} is visual and has no show script.`)
+  for (const ac of plan.visual) if (!shown.has(ac)) problems.push(`${ac} is visual and has no show script in ${drafts.dir}.`)
   if (problems.length) throw new Refusal(`Slice ${s}'s AC tests can't be frozen yet:\n  - ${problems.join('\n  - ')}`, { problems })
+  // The show scripts as a media commit made here (D66), so the record pins it and
+  // the App keeps it by a hidden ref; exactly the bytes checked above.
+  const media = drafts.files.length ? await buildMedia(ctx, { n, folder: showFolder(s), files: drafts.files.map((f) => ({ name: f.name, path: f.path })) }) : null
+  const moved = drafts.files.filter((f) => !localMedia(ctx, media.commit, f.key)?.equals(f.bytes))
+  if (moved.length) throw new Refusal(`${moved.map((f) => f.path).join(', ')} changed while slice tests was reading it; save again.`)
 
   // A person confirms before anything runs: the chat hook asks from outside the
   // agent's sandbox, so it never runs the agent's tests. The base check follows.
   let how = null
   if (replacing) {
-    how = await confirm(ctx, { flags, argv, bind: `replace-tests:${github.repo}:${n}:${s}:${slice.tests.commit}:${tip}`, summary: `Slice ${s} of #${n}: replace its frozen AC tests ${short(slice.tests.commit)} with ${short(tip)} (${testFiles.join(', ')}). Nothing is built on origin yet. Read the new tests first; after your yes they go through the base check, and nothing is replaced unless each fails at base for the right reason.`, question: `Replace slice ${s}'s AC tests with ${short(tip)}?`, no: 'Not replaced.' })
+    how = await confirm(ctx, { flags, argv, bind: `replace-tests:${github.repo}:${n}:${s}:${slice.tests.commit}:${tip}`, summary: `Slice ${s} of #${n}: replace its frozen AC tests ${short(slice.tests.commit)} with ${short(tip)} (${testFiles.join(', ')})${drafts.files.length ? `, with show scripts ${drafts.files.map((f) => f.name).join(', ')} from ${drafts.dir}` : ''}. Nothing is built on origin yet. Read the new tests first; after your yes they go through the base check, and nothing is replaced unless each fails at base for the right reason.`, question: `Replace slice ${s}'s AC tests with ${short(tip)}?`, no: 'Not replaced.' })
     if (how.describe) return how.describe
   }
 
@@ -301,10 +315,11 @@ async function tests(ctx, { positionals, flags, argv = [] }) {
   if (!gate.ok) throw new Refusal(`Slice ${s}'s AC tests don't fail at base for the right reasons, so they can't be frozen:\n  - ${gate.problems.join('\n  - ')}\nFix the tests (a new tests commit replacing this one) and save again.`, { gate })
 
   await git(ctx, [ 'push', '--quiet', ...(replacing ? [ `--force-with-lease=refs/heads/${slice.branch}:${slice.tests.commit}` ] : []), 'origin', `${tip}:refs/heads/${slice.branch}` ], `Pushing ${slice.branch}`)
-  const frozen = { commit: tip, ...(replacing ? { replaced: [ ...(slice.tests.replaced ?? []), { commit: slice.tests.commit, via: how.via } ] } : {}), files: Object.fromEntries(testFiles.map((f) => [ f, sha256(contents[f]) ])), show: Object.fromEntries(showFiles.map((f) => [ f, sha256(contents[f]) ])) }
+  const frozen = { commit: tip, ...(replacing ? { replaced: [ ...(slice.tests.replaced ?? []), { commit: slice.tests.commit, via: how.via } ] } : {}), files: Object.fromEntries(testFiles.map((f) => [ f, sha256(contents[f]) ])), show: showHashes, ...(media ? { showMedia: media.commit } : {}) }
+  if (media) await publishMedia(ctx, github, n, media.commit)
   const updated = writeSlice(ctx.stateDir(), { ...slice, tests: frozen })
-  await postSliceRecord(github, { issue: n, slice: updated, text: `**AC tests ${replacing ? `replaced** for slice ${s} (were ${short(slice.tests.commit)}), frozen` : 'frozen** for slice ' + s} at ${short(tip)}: ${testFiles.length} test file(s) covering ${plan.acs.join(', ')}${showFiles.length ? `, ${showFiles.length} show script(s)` : ''}. Each fails at base ${short(slice.base.sha)} for the right reason (${[ ...new Set(gate.base.map((b) => b.kind)) ].join(', ')}).` })
-  return { out: `${replacing ? `Replaced slice ${s}'s AC tests (were ${short(slice.tests.commit)}); froze them` : `Froze slice ${s}'s AC tests`} at ${short(tip)}: ${[ ...testFiles, ...showFiles ].join(', ')}. Build the slice, then: factory-foreman slice review ${s}, then slice iterate ${s}.`, json: frozen }
+  await postSliceRecord(github, { issue: n, slice: updated, text: `**AC tests ${replacing ? `replaced** for slice ${s} (were ${short(slice.tests.commit)}), frozen` : 'frozen** for slice ' + s} at ${short(tip)}: ${testFiles.length} test file(s) covering ${plan.acs.join(', ')}${media ? `, ${drafts.files.length} show script(s) kept off the branch at ${short(media.commit)}` : ''}. Each fails at base ${short(slice.base.sha)} for the right reason (${[ ...new Set(gate.base.map((b) => b.kind)) ].join(', ')}).` })
+  return { out: `${replacing ? `Replaced slice ${s}'s AC tests (were ${short(slice.tests.commit)}); froze them` : `Froze slice ${s}'s AC tests`} at ${short(tip)}: ${[ ...testFiles, ...drafts.files.map((f) => f.key) ].join(', ')}. Build the slice, then: factory-foreman slice review ${s}, then slice iterate ${s}.`, json: frozen }
 }
 
 // The slice's own files that base doesn't have yet: the ones a test may import before they exist.
@@ -376,12 +391,13 @@ async function iterate(ctx, { positionals }) {
   const { shape, design, pinned, warnings } = await approvedPair(ctx, github, n)
   if (isStale(slice, pinned)) warnings.push(`Slice ${s} is pinned to Shape ${slice.pinned.shape.version} and Design ${slice.pinned.design.version}; the approved ones are now ${pinned.shape.version} and ${pinned.design.version}.`)
   const plan = slicePlan({ shape, design }, s)
-  requireTestConfig(config, plan)
+  requireTestConfig(config)
   const top = await topLevel(ctx)
   const problems = []
 
-  // Frozen tests and show scripts are exactly as frozen.
-  const frozen = { ...slice.tests.files, ...slice.tests.show }
+  // Frozen tests are exactly as frozen on the branch; show scripts in their media
+  // commit (D82), or, frozen before D82, on the branch too.
+  const frozen = { ...slice.tests.files, ...(isLegacy(slice.tests) ? slice.tests.show : {}) }
   for (const [ path, digest ] of Object.entries(frozen)) {
     const now = await ctx.exec([ 'git', 'show', `${tip}:${path}` ], { timeout: 60_000 })
     if (now.code !== 0) problems.push(`${path} was frozen by slice tests and is gone.`)
@@ -389,6 +405,8 @@ async function iterate(ctx, { positionals }) {
   }
   const sinceTests = await changedFiles(ctx, slice.tests.commit, tip)
   for (const f of sinceTests) if (!frozen[f] && (matchesAny(f, config.tests.ac.files) || matchesAny(f, config.tests.show?.files ?? []))) problems.push(`${f} is a new AC test or show script; the slice's tests were frozen at ${short(slice.tests.commit)}.`)
+  const show = await frozenShowScripts(ctx, slice, { cwd: top })
+  problems.push(...show.problems)
 
   // Only owned and shared files, within the line budget; never the config.
   const changed = (await changedFiles(ctx, slice.start, tip)).filter((f) => !frozen[f])
@@ -419,8 +437,7 @@ async function iterate(ctx, { positionals }) {
     // (with screenshots); without it they're replayed here as a plain check.
     let shows = []
     if (!providers.some((p) => p.name === 'agent-browser')) {
-      const scripts = []
-      for (const path of Object.keys(slice.tests.show)) scripts.push({ path, script: JSON.parse(await git(ctx, [ 'show', `${slice.tests.commit}:${path}` ], `Reading ${path}`)) })
+      const { scripts } = show
       shows = scripts.length ? await (ctx.replayShow ?? replayShowScripts)(ctx, { scripts, preview: config.preview, cwd: top }) : []
       const unshown = shows.filter((r) => !r.ok)
       if (unshown.length) throw new Refusal(`Show scripts don't replay at ${short(tip)}:\n${unshown.map((r) => `  - ${r.path} (${r.ac}) stops at step ${r.failed.step}: ${r.failed.error}`).join('\n')}`, { shows })

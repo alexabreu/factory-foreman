@@ -7,7 +7,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { exportAt } from '../slices/gate.mjs'
+import { frozenShowScripts } from '../slices/frozen-show.mjs'
 import { replayShowScripts } from '../slices/show.mjs'
+import { Refusal } from '../errors.mjs'
 
 // The App takes at most 100 files in one media write, and other providers'
 // evidence goes in the same write; SHOTS leaves them room but doesn't reserve it.
@@ -21,19 +23,12 @@ export function withinBudget(results, budget = SHOTS) {
   return { keep: ends, dropped: all - results.reduce((sum, r) => sum + ends(r).length, 0) }
 }
 
-async function scriptsOf(ctx, slice, top) {
-  const scripts = []
-  for (const path of Object.keys(slice.tests?.show ?? {})) {
-    const r = await ctx.exec([ 'git', 'show', `${slice.tests.commit}:${path}` ], { cwd: top, timeout: 60_000 })
-    if (r.code === 0) scripts.push({ path, script: JSON.parse(r.stdout) })
-  }
-  return scripts
-}
-
 export const agentBrowserEvidence = {
   name: 'agent-browser',
   async collect({ ctx, slice, base, head, config, top, out }) {
-    const scripts = await scriptsOf(ctx, slice, top)
+    // As frozen (D82): from their media commit, or the tests commit before D82.
+    const { scripts, problems } = await frozenShowScripts(ctx, slice, { cwd: top })
+    if (problems.length) throw new Refusal(`Slice ${slice.n}'s show scripts can't be replayed:\n  - ${problems.join('\n  - ')}`, { problems })
     if (!scripts.length) return { ok: true, files: [], links: [], summary: 'no show scripts (no visual criteria)' }
     const replay = ctx.replayShow ?? replayShowScripts
     // Both sides run from clean checkouts of their commits, so nothing ignored in

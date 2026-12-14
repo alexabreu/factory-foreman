@@ -29,7 +29,7 @@ the hooks, the skill and the reviewer agents:
 | `amend <shape\|design> --reason "<why>"` | Changes an approved version: minor (vN.M, keeps the approval) or material (vN+1, needs one) |
 | `approve <shape\|design> v<N>` | A person approves that version: in a Claude Code chat the harness asks them (see Approving from the chat), or in their own terminal it shows the criteria (or slices) and asks y/N |
 | `slice open <n>` | Cuts slice n's branch and draft PR, stacked on the slice below, pinned to the approved Shape and Design |
-| `slice tests <n> [--save]` | Briefs the test-verification-engineer, then freezes the AC tests and show scripts it committed |
+| `slice tests <n> [--save]` | Briefs the test-verification-engineer, then freezes the AC tests it committed and its show scripts, kept off the branch |
 | `slice review <n>` / `slice review save <n> --findings <file>` | Code review of the slice's head commit, settled like Shape and Design reviews |
 | `slice iterate [<n>]` | Light checks, the AC gate, the saved review and the show scripts; then pushes, tags and posts the iteration |
 | `approve slice <n>` | A person approves the slice PR's head (they can't on GitHub if they opened it), and the App merges it once CI is green |
@@ -270,14 +270,22 @@ approval is a warning; once approved, slices pinned below it show as stale in
 1. `slice open <n>`.
 2. `slice tests <n>` briefs the `test-verification-engineer`, which reads only
    the approved Shape and Design and writes the slice's AC tests (an `AC-n` in
-   each test's title or file name) against its contracts' test ids, plus a show
-   script per visual AC, as the slice's first commit. `slice tests <n> --save`
-   freezes them: only test and show-script files, every owned AC covered, and
+   each test's title or file name) against its contracts' test ids, as the
+   slice's first commit, plus a show script per visual AC in
+   `.factory-foreman/<issue>/show/<n>/`, which is ignored: show scripts never
+   go on a branch. `slice tests <n> --save` freezes them: only test files in
+   the commit, every owned AC covered, a show script for every visual AC, and
    each test failing at base for a reason the slice fixes (the base half of
-   the AC gate), so a hollow test is caught while it can still be fixed.
+   the AC gate), so a hollow test is caught while it can still be fixed. The
+   show scripts are frozen into a media commit under `slices/<n>/show/` (like
+   evidence, below), pinned with their hashes in the slice record (D82).
+   A tests commit that still holds show scripts (files matching
+   `tests.show.files`) is refused with where to move them; a slice frozen
+   before D82 keeps reading its show scripts from its tests commit.
 3. Build the slice, `slice review <n>`, settle the findings, `slice review save`.
 4. `slice iterate` refuses unless the frozen tests and show scripts are
-   unchanged, the diff stays within the slice's files plus `sharedFiles` and
+   unchanged (the show scripts read from their media commit, here or on
+   GitHub), the diff stays within the slice's files plus `sharedFiles` and
    `budgets.sliceLines` (and never touches `factory-foreman.config.json`), the
    review of that commit is saved, the light checks pass, the AC gate passes,
    and every show script replays. Then it pushes, tags
@@ -341,8 +349,7 @@ The AC tests' files and runner have no defaults, since they're each repo's own;
 ```json
 {
   "tests": {
-    "ac": { "files": ["e2e/**/*.e2e.ts"], "run": ["npx", "playwright", "test"], "cwd": ".", "timeout": 600000 },
-    "show": { "files": ["show/**/*.json"] }
+    "ac": { "files": ["e2e/**/*.e2e.ts"], "run": ["npx", "playwright", "test"], "cwd": ".", "timeout": 600000 }
   },
   "checks": { "tiers": { "slice": [ { "name": "types", "run": ["npx", "tsc", "--noEmit"], "when": "changed:src/**" } ] } },
   "preview": { "start": ["npm", "run", "dev", "--", "--port", "5174", "--strictPort"], "url": "http://localhost:5174" }
