@@ -502,7 +502,7 @@ test('slice merge: a person merges the iterated head once approved there and CI 
   world.checks = new Map([ [ second, [ { name: 'CI', state: 'success' } ] ] ])
   const merged = ok(await ben.run('slice', 'merge', '1'))
   assert.match(merged.out, /Merged slice 1 .* at [0-9a-f]{7} into factory-foreman\/7\. Slice 2 now targets factory-foreman\/7/)
-  assert.deepEqual(pr1.pr.merged, { sha: second, by: 'foreman[bot]' })
+  assert.deepEqual([ pr1.pr.merged.sha, pr1.pr.merged.by ], [ second, 'foreman[bot]' ])
   assert.equal(pr1.pr.draft, false)
   assert.equal(prOf('factory-foreman/7-slice-2').pr.base, 'factory-foreman/7')
   assert.match(world.issues.get(7).body, /- \[x\] 1\. Counter \(AC-1\) — #\d+/)
@@ -559,7 +559,73 @@ test('approve slice: the PR author approves its head in their terminal, and slic
   assert.match((await strict.run('slice', 'merge', '1')).err, /in a GitHub review \(this repo requires a second approver\)/)
   const merged = ok(await anaHere.run('slice', 'merge', '1'))
   assert.match(merged.out, /Merged slice 1/)
-  assert.deepEqual(pr1.pr.merged, { sha: second, by: 'foreman[bot]' })
+  assert.deepEqual([ pr1.pr.merged.sha, pr1.pr.merged.by ], [ second, 'foreman[bot]' ])
+})
+
+test('feature open is refused until every slice is merged; the last merge opens the feature PR, and running it again updates it', async () => {
+  const f = await feature()
+  const { ana, world } = f
+  const anaHere = developer(world, 'ana', { isTTY: true, answer: 'y' })
+  const green = () => { world.checks = new Map([ [ ana.g('rev-parse', 'HEAD'), [ { name: 'CI', state: 'success' } ] ] ]) }
+  assert.match((await ana.run('feature', 'open')).err, /The feature isn't finished: slice 1 isn't open yet, slice 2 isn't open yet\./)
+  assert.match((await ana.run('feature', 'close')).err, /factory-foreman feature open/)
+  await frozenSlice1(f)
+  put(ana, 'src/counter.mjs', 'export const add = (n) => n + 1\n')
+  commit(ana, 'counter', 'src/counter.mjs')
+  await reviewed(ana, 1)
+  ok(await ana.run('slice', 'iterate', '1'))
+  assert.match((await ana.run('feature', 'open')).err, /slice 1 is open \(#\d+\), slice 2 isn't open yet/)
+  // The App checks it too, whoever dispatches the write.
+  await assert.rejects(world.as('ana').featurePr({ issue: 7 }), /the feature isn't finished: slice 1 is open/)
+  green()
+  // Not the last slice: the merge says nothing about a feature PR.
+  assert.doesNotMatch(ok(await anaHere.run('approve', 'slice', '1')).out, /feature PR/)
+  ok(await ana.run('slice', 'open', '2'))
+  ana.g('switch', '-q', 'factory-foreman/7-slice-2')
+  put(ana, 'e2e/AC-2.ac.mjs', `import assert from 'node:assert/strict'\nimport { reset } from '../src/reset.mjs'\nexport default [ { name: 'AC-2: reset sets the count to zero', run: () => assert.equal(reset(), 0) } ]\n`)
+  commit(ana, 'AC tests for slice 2', 'e2e/AC-2.ac.mjs')
+  ok(await ana.run('slice', 'tests', '2', '--save'))
+  put(ana, 'src/reset.mjs', 'export const reset = () => 0\n')
+  commit(ana, 'reset', 'src/reset.mjs')
+  await reviewed(ana, 2)
+  ok(await ana.run('slice', 'iterate', '2'))
+  green()
+  // A decision from before D80, one with its why and what was considered, and the approvals.
+  const gh = world.as('ana')
+  const decisions = (await gh.artifacts(7)).find((a) => a.name === 'Decisions').number
+  const before = (await gh.history(7, decisions)).versions.at(-1).body
+  await gh.editArtifact(7, decisions, `${before}\n| 2026-11-10 | Counts go up by one | @ana | Shape v1 |\n| 2026-11-11 | Reset to zero | Readers expect it | Reset to the start | @ben | Design v1 |`, 'app')
+  // The publish run fails: the merge stands, and says how to open the feature PR.
+  world.failFeature = true
+  const last = ok(await anaHere.run('approve', 'slice', '2'))
+  assert.match(last.out, /Merged slice 2 [\s\S]*\nThe feature PR didn't open: Publishing as the App stopped .* Once that's fixed: factory-foreman feature open$/)
+  assert.equal([ ...world.issues.values() ].find((i) => i.pr?.head === 'factory-foreman/7-slice-2').state, 'MERGED')
+  assert.equal([ ...world.issues.values() ].find((i) => i.pr?.head === 'factory-foreman/7'), undefined)
+  const opened = ok(await ana.run('feature', 'open'))
+  const pr = [ ...world.issues.values() ].find((i) => i.pr?.head === 'factory-foreman/7')
+  assert.match(opened.out, new RegExp(`^Opened the feature PR, #${pr.number}, from factory-foreman/7 into main\\. Your repo's review merges it\\.$`))
+  assert.deepEqual([ pr.title, pr.pr.base, pr.pr.draft, pr.pr.author ], [ 'Issue 7 (#7)', 'main', false, 'foreman[bot]' ])
+  const prs = [ 1, 2 ].map((k) => [ ...world.issues.values() ].find((i) => i.pr?.head === `factory-foreman/7-slice-${k}`).number)
+  assert.match(pr.body, /^There's no counter\.\n\nBuilt from the approved \[Shape v1\]\(https:\/\/github\.com\/owner\/sandbox\/issues\/7#c\) and \[Design v1\]/)
+  assert.match(pr.body, /## Decisions\n\n- \*\*Counts go up by one\*\* \(Shape v1, `@ana`, 2026-11-10\)\n- \*\*Reset to zero\*\* \(Design v1, `@ben`, 2026-11-11\)\n {2}- Why: Readers expect it\n {2}- Considered: Reset to the start\n/)
+  assert.doesNotMatch(pr.body, /Approved Shape v1/)
+  assert.match(pr.body, /## What it looks like\n\nNo visual criteria\./)
+  assert.ok(pr.body.endsWith(`## Slices\n\n1. Counter (AC-1): #${prs[0]}\n2. Reset (AC-2): #${prs[1]}\n\nCloses #7\n`), pr.body)
+  // Again: the same PR, brought up to date; the App never merges it, and a merged one is refused.
+  pr.body = 'stale'
+  assert.match(ok(await ana.run('feature', 'open')).out, new RegExp(`Updated the feature PR, #${pr.number},`))
+  assert.match(pr.body, /Closes #7/)
+  assert.equal(world.log.filter((e) => e.op === 'featurePr').length, 2)
+  // A PR from the branch that someone else opened isn't rewritten, here or by the App.
+  pr.pr.author = 'ana'
+  assert.match((await ana.run('feature', 'open')).err, new RegExp(`#${pr.number} from factory-foreman/7 was opened by @ana, not the factory's App`))
+  await assert.rejects(world.as('ana').featurePr({ issue: 7 }), /opened by @ana, not the factory's App/)
+  pr.pr.author = world.botLogin
+  // The issue branch moved past the last slice's merge: the App refuses.
+  world.heads.set('factory-foreman/7', 'e'.repeat(40))
+  await assert.rejects(world.as('ana').featurePr({ issue: 7 }), /factory-foreman\/7 is at eeeeeee, not at the merge of the last slice/)
+  pr.state = 'MERGED'
+  assert.match((await ana.run('feature', 'open')).err, new RegExp(`The feature PR, #${pr.number}, is already merged\\.`))
 })
 
 test('chat approval: the hook\'s describe run writes a one-shot ticket; the allowed run uses it, approves and merges', async () => {
@@ -596,7 +662,7 @@ test('chat approval: the hook\'s describe run writes a one-shot ticket; the allo
   const again = JSON.parse(ok(await hook.run('approve', 'slice', '1', '--ask-ticket', 'toolu_2')).out)
   const allowed = ok(await inChat({ ...agentEnv, FACTORY_FOREMAN_ASK: again.nonce }).run('approve', 'slice', '1'))
   assert.match(allowed.out, /Approved slice 1 .* Merged slice 1/)
-  assert.deepEqual(pr1.pr.merged, { sha: head, by: 'foreman[bot]' })
+  assert.deepEqual([ pr1.pr.merged.sha, pr1.pr.merged.by ], [ head, 'foreman[bot]' ])
   const approval = pr1.comments.find((c) => c.login === 'ana')
   assert.deepEqual(JSON.parse(approval.body.match(/record (\{.*\}) -->/)[1]).via, 'claude-code-ask')
   assert.match(pr1.comments.at(-1).body, /Slice 1 merged.* \(confirmed in the chat\)/)

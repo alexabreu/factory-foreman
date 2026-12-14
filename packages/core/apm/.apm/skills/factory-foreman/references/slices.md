@@ -50,6 +50,9 @@ first and are frozen; the code then has to make them pass.
    under their login and merges it once CI is green. If CI isn't green yet, say
    so; when it is and they ask, run `factory-foreman slice merge <n>` the same
    way. Never post a factory-foreman record or a comment from a file with gh.
+7. When the last slice merges, the App opens the feature PR and the merge says
+   so. If it says the feature PR didn't open, fix what it names and run
+   `factory-foreman feature open`. Never merge the feature PR: the team does.
 
 In Codex's sandbox `.git` is read-only, so committing and pushing need the
 person to add it as a writable root; `slice iterate` refuses there and names

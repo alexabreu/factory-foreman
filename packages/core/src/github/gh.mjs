@@ -147,6 +147,40 @@ export function createGitHub({ repo, run: gh, publish = null, botLogin }) {
       return result
     },
 
+    // The App opens the feature PR, or updates the one it opened (D81); waits for its number.
+    // The workflow reads what goes in it from the issue's records itself.
+    async featurePr({ issue }) {
+      const done = app({ op: 'feature-pr', issue })
+      await publish.flush()
+      const result = await done
+      if (!Number.isInteger(result?.pr)) throw new Error(`The publish run didn't report the feature PR of #${issue}.`)
+      return result
+    },
+
+    async defaultBranch() {
+      return (await run([ 'api', `repos/${repo}`, '--jq', '.default_branch' ])).trim()
+    },
+
+    // Who opened a PR and, once merged, its merge commit (the REST view: an App is "<slug>[bot]", type Bot).
+    async prMeta(n) {
+      const p = json(await run([ 'api', `repos/${repo}/pulls/${n}` ])) ?? {}
+      return { author: { login: p.user?.login ?? null, type: p.user?.type ?? null }, mergeCommit: p.merge_commit_sha ?? null }
+    },
+
+    // A branch's head commit on GitHub, or null.
+    async branchHead(branch) {
+      try {
+        return (await run([ 'api', `repos/${repo}/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`, '--jq', '.object.sha' ])).trim() || null
+      } catch (error) {
+        if (/HTTP 404|Not Found/.test(error.stderr ?? error.message)) return null
+        throw error
+      }
+    },
+
+    async editPr(n, { title, body }) {
+      await run([ 'api', '-X', 'PATCH', `repos/${repo}/pulls/${n}`, '--input', '-' ], { input: JSON.stringify({ title, body }) })
+    },
+
     async markReady(n) {
       await run([ 'pr', 'ready', String(n), ...R ])
     },

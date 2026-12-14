@@ -15,6 +15,8 @@ import { dirname, join } from 'node:path'
 import { Refusal } from '../errors.mjs'
 import { PUBLISHER, mediaMessage } from '../github/publish.mjs'
 
+// Where an iteration's evidence sits in its media commit.
+export const evidenceFolder = (s, k) => `slices/${s}/iter-${k}`
 export const mediaRef = (n, commit) => `refs/factory-foreman/media/${n}/${commit}`
 export const pinnedUrl = (repo, commit, path) => `https://github.com/${repo}/blob/${commit}/${path.split('/').map(encodeURIComponent).join('/')}?raw=true`
 export const mediaDir = (ctx) => join(dirname(ctx.stateDir()), 'media.git')

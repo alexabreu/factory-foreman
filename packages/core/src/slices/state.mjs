@@ -50,12 +50,18 @@ export async function postSliceRecord(github, { issue, slice, text }) {
 // name that PR and branch; the cache is only rewritten from it. No PR or no
 // record means no slice.
 export async function loadSlice(ctx, github, issue, n) {
+  const read = await readSlice(github, issue, n)
+  return read && writeSlice(ctx.stateDir(), read.slice)
+}
+
+// The same, with no cache (the publish workflow has none), and the PR's comments it read.
+export async function readSlice(github, issue, n) {
   const branch = `factory-foreman/${issue}-slice-${n}`
   const pr = await github.prForBranch(branch)
   // A closed, unmerged PR is an abandoned slice: it can be opened again.
   if (!pr || pr.state === 'CLOSED') return null
-  const record = latestSliceRecord(await github.comments(pr.number), { botLogin: github.botLogin, repo: github.repo, issue, n })
+  const comments = await github.comments(pr.number)
+  const record = latestSliceRecord(comments, { botLogin: github.botLogin, repo: github.repo, issue, n })
   if (!record || record.pr !== pr.number || record.branch !== branch) return null
-  const slice = Object.fromEntries(RECORD_KEYS.map((k) => [ k, record[k] ]))
-  return writeSlice(ctx.stateDir(), slice)
+  return { slice: Object.fromEntries(RECORD_KEYS.map((k) => [ k, record[k] ])), comments }
 }

@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildMedia, publishMedia } from '../media/media.mjs'
+import { buildMedia, evidenceFolder, publishMedia } from '../media/media.mjs'
 import { CONFIG_FILE, loadConfig } from '../config/load.mjs'
 import { evidenceSection, loadProviders } from '../evidence/providers.mjs'
 import { Refusal } from '../errors.mjs'
@@ -33,6 +33,7 @@ import { parseDraft, withoutChanges } from '../steps/structure.mjs'
 import { matchesAny } from '../util/glob.mjs'
 import { changedFiles, currentBranch, git, gitTest, head, lineCounts, requireWritableGit, topLevel } from '../util/git.mjs'
 import { approvedBody, loadIssue } from './common.mjs'
+import { openFeature } from './feature.mjs'
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex')
 const short = (sha) => String(sha).slice(0, 7)
@@ -70,7 +71,11 @@ async function configAt(ctx, sha) {
 // The approved Shape and Design a slice pins, checked to belong together. A
 // minor amendment keeps its version's approval, so pins use the approved vN.
 async function approvedPair(ctx, github, n) {
-  const state = await loadIssue(github, n, ctx.config().approvals)
+  return pairFrom(await loadIssue(github, n, ctx.config().approvals), n)
+}
+
+// The same, from an issue already loaded.
+export function pairFrom(state, n) {
   const shapeBody = approvedBody(state.steps.shape)
   const designBody = approvedBody(state.steps.design)
   if (!shapeBody || !designBody) throw new Refusal(`Slices need an approved Shape and Design on #${n}${shapeBody ? '' : ' (Shape isn\'t approved)'}${designBody ? '' : ' (Design isn\'t approved)'}.`)
@@ -442,7 +447,7 @@ async function pushIteration(ctx, { n, s, slice, tip, github, config, reviewers,
   // the comment can link it pinned; the App publishes it with the comment. A
   // retry with the same files makes the same commit.
   const files = evidence.flatMap((e) => e.files.map((f) => ({ ...f, published: `${e.name}-${f.name}`.replace(/[^\w.-]/g, '-') })))
-  const published = files.length ? await buildMedia(ctx, { n, folder: `slices/${s}/iter-${k}`, files: files.map((f) => ({ name: f.published, path: f.path })) }) : null
+  const published = files.length ? await buildMedia(ctx, { n, folder: evidenceFolder(s, k), files: files.map((f) => ({ name: f.published, path: f.path })) }) : null
 
   // Push, record, then tag: a rerun on the same commit only re-tags.
   await git(ctx, [ 'push', '--quiet', 'origin', `HEAD:refs/heads/${slice.branch}` ], `Pushing ${slice.branch}`)
@@ -523,7 +528,7 @@ export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = n
     await postSliceRecord(github, { issue: n, slice: merged, text: `**Slice ${s} merged** at ${short(sha)} into ${slice.base.branch} (merged on GitHub; checks confirmed)${how}.` })
     const restacked = await restack(ctx, github, n, s, slice)
     await updateChecklist(ctx, github, n)
-    return { out: `#${slice.pr} was already merged at ${short(sha)}; recorded it.${restacked.length ? ` Slice ${restacked.join(', ')} now targets ${slice.base.branch}.` : ''}`, json: { slice: s, sha, restacked } }
+    return withFeaturePr(ctx, github, n, { out: `#${slice.pr} was already merged at ${short(sha)}; recorded it.${restacked.length ? ` Slice ${restacked.join(', ')} now targets ${slice.base.branch}.` : ''}`, json: { slice: s, sha, restacked } })
   }
   // The App merges it through the publish workflow, which checks the approval again
   // again and merges only this head (D68): never the developer's own login.
@@ -532,7 +537,21 @@ export async function finishMerge(ctx, github, n, s, { slice, pr, sha }, via = n
   await postSliceRecord(github, { issue: n, slice: merged, text: `**Slice ${s} merged** at ${short(sha)} into ${slice.base.branch}${how}.` })
   const restacked = await restack(ctx, github, n, s, slice)
   await updateChecklist(ctx, github, n)
-  return { out: `Merged slice ${s} (#${slice.pr}) at ${short(sha)} into ${slice.base.branch}.${restacked.length ? ` Slice ${restacked.join(', ')} now targets ${slice.base.branch}.` : ''}`, json: { slice: s, sha, restacked } }
+  return withFeaturePr(ctx, github, n, { out: `Merged slice ${s} (#${slice.pr}) at ${short(sha)} into ${slice.base.branch}.${restacked.length ? ` Slice ${restacked.join(', ')} now targets ${slice.base.branch}.` : ''}`, json: { slice: s, sha, restacked } })
+}
+
+// Once every slice of the Design is merged, the factory opens the feature PR (D81).
+// The merge stands whatever happens there: a feature PR that doesn't open is
+// reported, with the command that opens it.
+async function withFeaturePr(ctx, github, n, merged) {
+  // The merge's own writes publish first, so a failure there is the merge's.
+  await github.flush()
+  try {
+    const feature = await openFeature(ctx, github, n, { auto: true })
+    return feature ? { out: `${merged.out}\n${feature.out}`, json: { ...merged.json, feature: feature.json } } : merged
+  } catch (error) {
+    return { ...merged, out: `${merged.out}\nThe feature PR didn't open: ${error.message} Once that's fixed: factory-foreman feature open` }
+  }
 }
 
 async function merge(ctx, { positionals, flags = {}, argv = [] }) {

@@ -15,6 +15,9 @@ What changed for you in each version, newest first. Decision ids (D76) point to 
   Read-only on GitHub, and safe to run again.
 - `slice iterate` and `approve slice` no longer say the person merges the slice: the App merges it after
   `approve slice` (D68).
+- When the last slice merges, the App opens the feature PR into your default branch (D81): the problem, the
+  approved Shape and Design, each decision with its why and what was considered, before and after screenshots
+  for each visual criterion, and the slices. `factory-foreman feature open` opens or updates it by hand.
 - The AC gate counts a test id as already in the base only when a source or test file names it. Show scripts and
   factory-foreman's own files no longer count.
 - A test that imports a package while the repo has no `node_modules` is refused with "install them first", not as

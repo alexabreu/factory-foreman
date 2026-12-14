@@ -10,6 +10,7 @@
 //   RUN_URL this run, for the results
 import { pathToFileURL } from 'node:url'
 import { CONFIG_FILE } from '../config/load.mjs'
+import { writeFeaturePr } from '../commands/feature.mjs'
 import { sliceMergeGate } from '../slices/merge-gate.mjs'
 import { issueBranch, sliceBranch } from '../slices/plan.mjs'
 import { createGitHub, ghRunner } from './gh.mjs'
@@ -106,7 +107,7 @@ export async function publishRun({ env, run = ghRunner({ env }), log = console.l
   // resolve presets, so a config that extends one and doesn't set it here counts as
   // requiring a second approver. No config file refuses the merge.
   async function secondApprover() {
-    const branch = (await run([ 'api', `repos/${repo}`, '--jq', '.default_branch' ])).trim()
+    const branch = await github.defaultBranch()
     let config
     try {
       const content = (await run([ 'api', `repos/${repo}/contents/${CONFIG_FILE}?ref=${encodeURIComponent(branch)}`, '--jq', '.content' ])).replace(/\s/g, '')
@@ -129,6 +130,8 @@ export async function publishRun({ env, run = ghRunner({ env }), log = console.l
       else if (op.op === 'create-artifact') result = { artifact: await github.createArtifact(op.issue, op.name, op.body, 'user') }
       else if (op.op === 'store-media') result = await storeMedia(op)
       else if (op.op === 'merge-slice') result = await mergeSlice(op)
+      // Read as the App's records, with the approval policy from the default branch (D68, D81).
+      else if (op.op === 'feature-pr') result = await writeFeaturePr(createGitHub({ repo, run, botLogin: PUBLISHER.bot }), op.issue, { requireSecondApprover: await secondApprover() })
       else await github.editArtifact(op.issue, op.artifact, op.body, 'user')
       results.push({ op: op.op, ...result })
       log(`${results.length}. ${op.op} on #${op.issue}: done`)
