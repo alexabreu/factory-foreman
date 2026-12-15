@@ -20,7 +20,10 @@ import { DESIGN, SHAPE, WIREFRAME_COMMIT, WIREFRAME_PNG } from './structure.test
 
 const REVIEWED = { reviewers: { shape: [ 'test-verification-engineer' ], design: [ 'software-architect', 'ux-designer?visual' ] }, secondOpinion: null }
 
-function developer(world, login, { env = {}, isTTY = false, answer = '', config = {}, exec = null } = {}) {
+// Where a person's confirmations are kept, per developer, never the real home folder.
+const asksEnv = () => ({ FACTORY_FOREMAN_ASKS_DIR: mkdtempSync(join(tmpdir(), 'ff-asks-')) })
+
+function developer(world, login, { env = asksEnv(), isTTY = false, answer = '', config = {}, exec = null } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'ff-p2-'))
   execFileSync('git', [ 'init', '-q' ], { cwd })
   let minute = 0
@@ -373,37 +376,39 @@ test('notes: keep, edit and drop extracted entries; checkpoint waits for them; o
   capturer.cwd = ana.cwd
   const hooked = await main([ 'note', '--extract', '--transcript', transcript, '--session', 's1', '--event', 'SessionEnd' ], () => ({ ...ctxFrom(ana, capturer) }))
   assert.equal(hooked.code, 0, hooked.err)
-  const log = readLog(ana.dir())
+  const log = readLog(ana.dir(), { env: ana.ctx().env })
   assert.equal(log.length, 3)
   assert.ok(log.every((e) => e.source === 'extracted' && e.confirmed === false && /^[0-9a-f]{8}$/.test(e.id)))
 
   const draft = await ana.run('draft', 'shape')
-  assert.match(draft.out, /unconfirmed: note --keep, --edit or --drop\] [0-9a-f]{8}: Syncing is out of scope \(why: none given; considered: none given\)/)
-  const waiting = await ana.run('checkpoint', 'shape')
-  assert.equal(waiting.code, 2)
-  assert.match(waiting.err, /3 extracted note\(s\) since the start aren't confirmed/)
+  assert.match(draft.out, /unconfirmed: the person keeps it \(note --keep, --edit\) or you drop it \(--drop\)\] [0-9a-f]{8}: Syncing is out of scope \(why: none given; considered: none given\)/)
   // What the person keeps, edits or drops shows the why and what was considered; a question has neither.
-  assert.match(waiting.err, /\[rejected\] Sharing lists \(why: Lists are personal; considered: none given\)/)
-  assert.doesNotMatch(waiting.err, /Do we need export\? \(why/)
+  assert.match(draft.out, /\[rejected, unconfirmed: .*\] [0-9a-f]{8}: Sharing lists \(why: Lists are personal; considered: none given\)/)
+  assert.doesNotMatch(draft.out, /Do we need export\? \(why/)
 
   const [ syncing, sharing, exportQ ] = log
-  assert.equal((await ana.run('note', '--keep', syncing.id)).code, 0)
-  assert.equal((await ana.run('note', '--edit', sharing.id, 'Sharing lists is for later')).code, 0)
+  // Keeping and editing are the person's own act: refused from an agent's shell, confirmed at their terminal (or their Allow).
+  assert.match((await ana.run('note', '--keep', syncing.id)).err, /Keeping a note must be confirmed by a person/)
+  const person = (...argv) => main(argv, () => ({ ...ana.ctx(), isTTY: true, prompt: async () => 'y' }))
+  assert.equal((await person('note', '--keep', syncing.id)).code, 0)
+  assert.equal((await person('note', '--edit', sharing.id, 'Sharing lists is for later')).code, 0)
   // The why and what was considered are edited the way the text is.
-  const edited = await ana.run('note', '--edit', syncing.id, '--why', 'Nobody asked for it', '--considered', 'Sync over iCloud: Apple only')
+  const edited = await person('note', '--edit', syncing.id, '--why', 'Nobody asked for it', '--considered', 'Sync over iCloud: Apple only')
   assert.equal(edited.code, 0, edited.err)
-  assert.match(edited.out, /Edited and kept [0-9a-f]{8}: Syncing is out of scope \(why: Nobody asked for it; considered: Sync over iCloud: Apple only\)/)
-  assert.match((await ana.run('note', '--edit', exportQ.id, '--why', 'x')).err, /not a question/)
-  assert.match((await ana.run('note', '--keep', syncing.id, '--why', 'x')).err, /--why or --considered with --edit/)
+  assert.match(edited.out, /Edited and kept [0-9a-f]{8} as @ana's: Syncing is out of scope \(why: Nobody asked for it; considered: Sync over iCloud: Apple only\)/)
+  assert.match((await person('note', '--edit', exportQ.id, '--why', 'x')).err, /not a question/)
+  assert.match((await person('note', '--keep', syncing.id, '--why', 'x')).err, /--why or --considered with --edit/)
   // Changing only the why leaves what was considered as it was; an empty value clears a field.
-  assert.equal((await ana.run('note', '--edit', syncing.id, '--why', 'Not this release')).code, 0)
-  assert.deepEqual([ 'why', 'considered' ].map((f) => readLog(ana.dir()).find((e) => e.id === syncing.id)[f]), [ 'Not this release', 'Sync over iCloud: Apple only' ])
-  assert.equal((await ana.run('note', '--edit', sharing.id, '--considered', 'Shared lists')).code, 0)
-  assert.equal((await ana.run('note', '--edit', sharing.id, '--considered', '')).code, 0)
-  assert.deepEqual([ 'text', 'why', 'considered' ].map((f) => readLog(ana.dir()).find((e) => e.id === sharing.id)[f]), [ 'Sharing lists is for later', 'Lists are personal', '' ])
+  assert.equal((await person('note', '--edit', syncing.id, '--why', 'Not this release')).code, 0)
+  assert.deepEqual([ 'why', 'considered' ].map((f) => readLog(ana.dir(), { env: ana.ctx().env }).find((e) => e.id === syncing.id)[f]), [ 'Not this release', 'Sync over iCloud: Apple only' ])
+  assert.equal((await person('note', '--edit', sharing.id, '--considered', 'Shared lists')).code, 0)
+  assert.equal((await person('note', '--edit', sharing.id, '--considered', '')).code, 0)
+  assert.deepEqual([ 'text', 'why', 'considered' ].map((f) => readLog(ana.dir(), { env: ana.ctx().env }).find((e) => e.id === sharing.id)[f]), [ 'Sharing lists is for later', 'Lists are personal', '' ])
   assert.equal((await ana.run('note', '--drop', exportQ.id)).code, 0)
-  assert.equal((await ana.run('note', '--keep', exportQ.id)).code, 2, 'a dropped note can\'t be kept')
-  assert.equal((await ana.run('note', '--keep', 'nope')).code, 2)
+  assert.equal((await person('note', '--keep', exportQ.id)).code, 2, 'a dropped note can\'t be kept')
+  // A note the person kept is theirs to drop too.
+  assert.match((await ana.run('note', '--drop', syncing.id)).err, /Dropping a kept note must be confirmed by a person/)
+  assert.equal((await person('note', '--keep', 'nope')).code, 2)
 
   const posted = await ana.run('checkpoint', 'shape')
   assert.equal(posted.code, 0, posted.err)
@@ -414,6 +419,105 @@ test('notes: keep, edit and drop extracted entries; checkpoint waits for them; o
   assert.match(decisions, /Rejected: Sharing lists is for later/)
   assert.doesNotMatch(decisions, /export/)
   assert.match(getSection(world.issues.get(7).body, 'decisions'), /^## Decisions\n\n2 decisions so far: see the Decisions artifact on this issue\.$/)
+})
+
+test('the agent\'s decisions are proposals by model and effort; the person keeps several in one Allow, and is credited (D83)', async () => {
+  const { world, ana } = setup()
+  await ana.run('draft', 'shape')
+  writeDraft(ana.draft('shape'), SHAPE)
+  await settle(ana, 'shape')
+  // An agent's shell in Claude Code, which reports the reasoning effort and, here, the model. Its confirmations are kept where ana's are.
+  const agentEnv = { CLAUDECODE: '1', CLAUDE_EFFORT: 'high', ANTHROPIC_MODEL: 'claude-opus-5-5', FACTORY_FOREMAN_ASKS_DIR: ana.ctx().env.FACTORY_FOREMAN_ASKS_DIR, FACTORY_FOREMAN_ASK_SESSION: 's-1' }
+  const agent = (env = agentEnv) => (...argv) => main(argv, () => ({ ...ana.ctx(), env }))
+  const log = () => readLog(ana.dir(), { env: agentEnv })
+  const proposed = await agent()('note', 'Syncing is out of scope', '--step', 'shape', '--why', 'Nobody asked for it', '--considered', 'iCloud sync: Apple only')
+  assert.match(proposed.out, /^Proposed \(claude-opus-5-5, high effort\) decision for shape \(([0-9a-f]{8})\): Syncing is out of scope\. It's a proposal until the person keeps it: when they agree, run factory-foreman note --keep \1/)
+  assert.doesNotMatch(proposed.out, /Claude|Codex|agent/)
+  await agent({ ...agentEnv, ANTHROPIC_MODEL: '' })('note', 'Rejected a modal', '--kind', 'rejected', '--step', 'shape')
+  await agent({ CLAUDECODE: '1' })('note', 'Sharing lists', '--kind', 'rejected', '--step', 'shape')
+  // A question is only asked, so it's noted as before.
+  await agent()('note', 'Can titles repeat?', '--kind', 'question', '--step', 'shape')
+  await agent()('note', 'Use tabs', '--step', 'shape')
+  const [ syncing, modal, sharing, question, tabs ] = log()
+  assert.deepEqual([ syncing, modal, sharing, question, tabs ].map((e) => [ e.confirmed, e.proposed ?? false ]), [ [ false, true ], [ false, true ], [ false, true ], [ true, false ], [ false, true ] ])
+  // draft lists each proposal by its model and effort, never the agent; "Proposed" alone when the session doesn't say.
+  const draft = (await ana.run('draft', 'shape')).out
+  assert.match(draft, new RegExp(`\\[decision, Proposed \\(claude-opus-5-5, high effort\\): the person keeps it \\(note --keep, --edit\\) or you drop it \\(--drop\\)\\] ${syncing.id}: Syncing is out of scope`))
+  assert.match(draft, new RegExp(`\\[rejected, Proposed \\(high effort\\): .*\\] ${modal.id}: Rejected a modal`))
+  assert.match(draft, new RegExp(`\\[rejected, Proposed: .*\\] ${sharing.id}: Sharing lists`))
+  // The agent can't keep its own proposal: no ticket, no terminal.
+  assert.match((await agent()('note', '--keep', syncing.id)).err, /Keeping a note must be confirmed by a person/)
+  // The hook's describe run: one prompt for both, in plain words, ids last, credited to the person.
+  const described = await agent()('note', '--keep', syncing.id, modal.id, '--ask-ticket', 'toolu_1')
+  assert.equal(described.code, 0, described.err)
+  const { summary, nonce } = JSON.parse(described.out)
+  assert.equal(summary, [
+    'You\'re keeping these 2 decisions on #7 “Issue 7”:',
+    `- Syncing is out of scope. Why: Nobody asked for it. Considered: iCloud sync: Apple only. [Proposed (claude-opus-5-5, high effort), ${syncing.id}]`,
+    `- Rejected a modal. Why: none given. Considered: none given. [rejected option, Proposed (high effort), ${modal.id}]`,
+    'Posted to the issue under @ana at the next checkpoint.',
+    'Keep both as @ana?',
+  ].join('\n'))
+  assert.equal(log().filter((e) => e.confirmed).length, 1, 'describing keeps nothing')
+  // Dropping a note nobody kept asks no one: the hook is told there's nothing to ask, and the drop runs as it is.
+  assert.deepEqual(JSON.parse((await agent()('note', '--drop', sharing.id, '--ask-ticket', 'toolu_3')).out), { pass: true })
+  assert.equal(log().filter((e) => e.dropped).length, 0, 'the hook\'s run drops nothing')
+  assert.match((await agent()('note', 'x', '--ask-ticket', 'toolu_4')).err, /Only note --keep, --edit and --drop are asked about/)
+  assert.equal((await agent()('note', '--drop', sharing.id)).code, 0)
+  // The person taps Allow: the run carries the ticket, and both are kept as theirs.
+  const kept = await agent({ ...agentEnv, FACTORY_FOREMAN_ASK: nonce })('note', '--keep', syncing.id, modal.id)
+  assert.equal(kept.code, 0, kept.err)
+  assert.match(kept.out, new RegExp(`^Kept ${syncing.id} as @ana's: Syncing is out of scope.*\\nKept ${modal.id} as @ana's: Rejected a modal`))
+  assert.deepEqual(log().filter((e) => e.confirmed).map((e) => [ e.id, e.confirmedBy ?? null ]), [ [ syncing.id, 'ana' ], [ modal.id, 'ana' ], [ question.id, null ] ])
+  // The ticket was for those exact notes, once.
+  assert.match((await agent({ ...agentEnv, FACTORY_FOREMAN_ASK: nonce })('note', '--keep', syncing.id, modal.id)).err, /ticket is gone/)
+  // An edit the person allows is credited to them too.
+  const edit = JSON.parse((await agent()('note', '--edit', syncing.id, 'Syncing is for a later issue', '--ask-ticket', 'toolu_2')).out)
+  assert.equal(edit.summary, [
+    'You\'re editing this decision on #7 “Issue 7” and keeping it:',
+    `- Was: Syncing is out of scope. Why: Nobody asked for it. Considered: iCloud sync: Apple only. [Proposed (claude-opus-5-5, high effort), ${syncing.id}]`,
+    '- Now: Syncing is for a later issue. Why: Nobody asked for it. Considered: iCloud sync: Apple only.',
+    'Posted to the issue under @ana at the next checkpoint.',
+    'Keep it, as edited, as @ana?',
+  ].join('\n'))
+  assert.equal((await agent({ ...agentEnv, FACTORY_FOREMAN_ASK: edit.nonce })('note', '--edit', syncing.id, 'Syncing is for a later issue')).code, 0)
+
+  // Writing the log by hand confirms nothing: an op with no receipt, a receipt for another note or change, or a line that says it's confirmed.
+  const { appendLog } = await import('../src/state/local.mjs')
+  const receipt = readFileSync(join(ana.dir(), 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((o) => o.op === 'keep' && o.id === syncing.id).receipt
+  appendLog(ana.dir(), { op: 'keep', id: tabs.id, by: 'ana', via: 'claude-code-ask' })
+  appendLog(ana.dir(), { op: 'keep', id: tabs.id, by: 'ana', via: 'claude-code-ask', receipt })
+  appendLog(ana.dir(), { op: 'edit', id: modal.id, by: 'ana', via: 'claude-code-ask', receipt, text: 'A modal after all' })
+  appendLog(ana.dir(), { op: 'drop', id: modal.id, by: 'ana' })
+  appendLog(ana.dir(), { id: 'f0f0f0f0', at: '2026-12-20T13:00:00Z', kind: 'decision', text: 'Forged', step: 'shape', confirmed: true, source: 'note' })
+  assert.deepEqual(log().filter((e) => e.confirmed).map((e) => [ e.id, e.text ]), [ [ syncing.id, 'Syncing is for a later issue' ], [ modal.id, 'Rejected a modal' ], [ question.id, 'Can titles repeat?' ] ])
+  // The receipt binds the note's exact words: rewrite the kept line and the keep no longer counts.
+  const copy = mkdtempSync(join(tmpdir(), 'ff-rewritten-'))
+  writeFileSync(join(copy, 'log.jsonl'), readFileSync(join(ana.dir(), 'log.jsonl'), 'utf8').replace('"text":"Rejected a modal"', '"text":"Use a modal"'))
+  assert.deepEqual(readLog(copy, { env: agentEnv }).filter((e) => e.confirmed).map((e) => e.id), [ syncing.id, question.id ])
+
+  // Checkpoint posts only what the person kept, credited to them, though ben posts it; what's left is counted, not quoted.
+  const posted = await main([ 'checkpoint', 'shape' ], () => ({ ...ana.ctx(), github: () => world.as('ben') }))
+  assert.equal(posted.code, 0, posted.err)
+  assert.match(posted.out, new RegExp(`\\n2 unconfirmed note\\(s\\) left for the person to keep, edit or drop: ${tabs.id} \\[decision, Proposed \\(claude-opus-5-5, high effort\\)\\] Use tabs`))
+  const comment = world.issues.get(7).comments.at(-1).body
+  assert.match(comment, /2 unconfirmed note\(s\) are left for the person to keep, edit or drop\./)
+  assert.doesNotMatch(comment, /Use tabs|Forged/)
+  const decisions = world.issues.get(7).artifacts.find((a) => a.versions.at(-1).name === 'Decisions').versions.at(-1).body
+  assert.match(decisions, /\| Syncing is for a later issue <!-- note:[0-9a-f]{8} --> \| Nobody asked for it \| iCloud sync: Apple only \| @ana \| Shape v1 \|/)
+  assert.match(decisions, /\| Rejected: Rejected a modal <!-- note:[0-9a-f]{8} --> \| {2}\| {2}\| @ana \| Shape v1 \|/)
+  assert.doesNotMatch(decisions, /Sharing lists|Use tabs|Forged|@ben/)
+})
+
+test('a log from before D83 is read as it was written, so notes confirmed then still post', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ff-legacy-'))
+  const at = '2026-12-01T10:00:00Z'
+  const later = '2026-12-16T10:00:00Z'
+  const lines = [ { id: 'a1', at, kind: 'decision', text: 'Old and confirmed', confirmed: true }, { id: 'a2', at, kind: 'decision', text: 'Old, kept later', confirmed: false }, { op: 'keep', id: 'a2', by: 'Ana' },
+    // A proposal, or any note written since D83, stays unconfirmed whatever its line or an op without a receipt says.
+    { id: 'a3', at, kind: 'decision', text: 'Proposed then', proposed: true, confirmed: true }, { op: 'keep', id: 'a3', by: 'ana' }, { id: 'a4', at: later, kind: 'decision', text: 'Written since', confirmed: true }, { id: 'a5', at: later, kind: 'decision', text: 'Kept by hand', confirmed: false }, { op: 'keep', id: 'a5', by: 'ana' } ]
+  writeFileSync(join(dir, 'log.jsonl'), lines.map((l) => `${JSON.stringify(l)}\n`).join(''))
+  assert.deepEqual(readLog(dir, { env: {} }).map((e) => [ e.id, e.confirmed ]), [ [ 'a1', true ], [ 'a2', true ], [ 'a3', false ], [ 'a4', false ], [ 'a5', false ] ])
 })
 
 test('capture: reads only what is new, waits on Stop for enough text, and never fails a session', async () => {
@@ -631,11 +735,14 @@ test('a saved review missing a reviewer, or damaged, is refused', async () => {
 test('status leaves out unconfirmed and dropped blocking questions', async () => {
   const { ana } = setup()
   const { appendLog } = await import('../src/state/local.mjs')
-  appendLog(ana.dir(), { id: 'aaaa0001', at: '2026-11-10T12:00:00Z', kind: 'question', text: 'Unconfirmed?', blocking: true, confirmed: false, source: 'extracted' })
-  appendLog(ana.dir(), { id: 'aaaa0002', at: '2026-11-10T12:00:00Z', kind: 'question', text: 'Dropped?', blocking: true, confirmed: false, source: 'extracted' })
+  appendLog(ana.dir(), { id: 'aaaa0001', at: '2026-12-20T12:00:00Z', kind: 'question', text: 'Unconfirmed?', blocking: true, confirmed: false, source: 'extracted' })
+  appendLog(ana.dir(), { id: 'aaaa0002', at: '2026-12-20T12:00:00Z', kind: 'question', text: 'Dropped?', blocking: true, confirmed: false, source: 'extracted' })
   appendLog(ana.dir(), { op: 'drop', id: 'aaaa0002' })
   assert.deepEqual(JSON.parse((await ana.run('status', '--json')).out).questions, [])
+  // Kept by hand in the log it still counts for nothing; kept by the person, it's open.
   appendLog(ana.dir(), { op: 'keep', id: 'aaaa0001' })
+  assert.deepEqual(JSON.parse((await ana.run('status', '--json')).out).questions, [])
+  assert.equal((await main([ 'note', '--keep', 'aaaa0001' ], () => ({ ...ana.ctx(), isTTY: true, prompt: async () => 'y' }))).code, 0)
   assert.deepEqual(JSON.parse((await ana.run('status', '--json')).out).questions.map((q) => q.text), [ 'Unconfirmed?' ])
 })
 
@@ -1151,7 +1258,7 @@ test('capture: an agent-only stretch makes no model call; with no person in the 
   writeFileSync(transcript, `${readFileSync(transcript, 'utf8')}${say('user', 'Yes, a select.')}`)
   assert.equal((await dev.run('note', '--extract', '--transcript', transcript, '--session', 's1', '--event', 'SessionEnd')).code, 0)
   assert.equal(calls, 1)
-  const [ entry ] = readLog(dev.dir())
+  const [ entry ] = readLog(dev.dir(), { env: dev.ctx().env })
   assert.equal(entry.confirmed, false)
   // A headless agent (claude -p, codex exec) can't confirm it...
   for (const env of [ { CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, { CODEX_TOOL_CALL_ID: 'c', FACTORY_FOREMAN_NO_PERSON: '1' }, { CI: 'true' } ]) {
@@ -1165,18 +1272,20 @@ test('capture: an agent-only stretch makes no model call; with no person in the 
   const env = { CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }
   const posted = await main([ 'checkpoint', 'shape' ], () => ({ ...dev.ctx(), env, config: () => ({ ...structuredClone(DEFAULTS), ...REVIEWED, reviewers: { shape: [], design: [] } }) }))
   assert.equal(posted.code, 0, posted.err)
-  assert.match(posted.out, new RegExp(`Left for the person to keep, edit or drop \\(this session has no person in it\\): ${entry.id} \\[decision\\] Use a select`))
-  assert.match(world.issues.get(7).comments.at(-1).body, /Left for the person to keep, edit or drop: "Use a select"\./)
+  assert.match(posted.out, new RegExp(`\\n1 unconfirmed note\\(s\\) left for the person to keep, edit or drop: ${entry.id} \\[decision, unconfirmed\\] Use a select`))
+  // GitHub gets only a count: an unconfirmed note's text is no one's yet (D83).
+  assert.match(world.issues.get(7).comments.at(-1).body, /1 unconfirmed note\(s\) are left for the person to keep, edit or drop\./)
+  assert.doesNotMatch(world.issues.get(7).comments.at(-1).body, /Use a select/)
   assert.equal(world.issues.get(7).artifacts.find((a) => a.versions.at(-1).name === 'Decisions'), undefined)
   // Left for the person, it isn't lost: once they keep it, the next checkpoint posts it.
-  assert.equal(readLog(dev.dir()).find((e) => e.id === entry.id).deferred, true)
-  assert.equal((await dev.run('note', '--keep', entry.id)).code, 0)
+  assert.equal(readLog(dev.dir(), { env: dev.ctx().env }).find((e) => e.id === entry.id).deferred, true)
+  assert.equal((await main([ 'note', '--keep', entry.id ], () => ({ ...dev.ctx(), isTTY: true, prompt: async () => 'y' }))).code, 0)
   await dev.run('draft', 'shape', '--reset')
   writeDraft(dev.draft('shape'), SHAPE.replace('Syncing between devices.', 'Syncing between devices, for now.'))
   const next = await main([ 'checkpoint', 'shape' ], () => ({ ...dev.ctx(), config: () => ({ ...structuredClone(DEFAULTS), ...REVIEWED, reviewers: { shape: [], design: [] } }) }))
   assert.equal(next.code, 0, next.err)
   assert.match(world.issues.get(7).artifacts.find((a) => a.versions.at(-1).name === 'Decisions').versions.at(-1).body, /Use a select/)
-  assert.equal(readLog(dev.dir()).find((e) => e.id === entry.id).posted, true)
+  assert.equal(readLog(dev.dir(), { env: dev.ctx().env }).find((e) => e.id === entry.id).posted, true)
 })
 
 test("who counts as a person: interactive Codex does, headless agents and CI don't, and the overrides win", async () => {
@@ -1194,8 +1303,8 @@ test("who counts as a person: interactive Codex does, headless agents and CI don
   world.addIssue(7, '')
   const dev = developer(world, 'ana', { env: { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' } })
   const out = await dev.run('note', 'Use Postgres', '--step', 'design')
-  assert.match(out.out, /Left unconfirmed: this session has no person in it/)
-  assert.equal(readLog(dev.dir())[0].confirmed, false)
+  assert.match(out.out, /^Proposed decision for design \([0-9a-f]{8}\): Use Postgres\. It's a proposal until the person keeps it: this session has no person in it/)
+  assert.equal(readLog(dev.dir(), { env: dev.ctx().env })[0].confirmed, false)
   // And capture doesn't run there at all.
   const transcript = join(dev.cwd, 't.jsonl')
   writeFileSync(transcript, `${JSON.stringify({ message: { role: 'user', content: 'Use a select.' } })}\n`)

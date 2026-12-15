@@ -702,7 +702,7 @@ test('chat approval: a change between the prompt and the run is refused, and tic
   const n3 = await mint('a')
   await assert.rejects(confirm(ctx({ FACTORY_FOREMAN_ASK: old }), { flags: {}, argv: [ 'approve', 'design', 'v1' ], bind: 'a' }), /ticket is gone/)
   assert.ok(existsSync(join(asks, `${other}.json`)))
-  assert.deepEqual(await confirm(ctx({ FACTORY_FOREMAN_ASK: n3, FACTORY_FOREMAN_ASK_SESSION: 'x' }), { flags: {}, argv: [ 'approve', 'design', 'v1' ], bind: 'a' }), { via: 'claude-code-ask', session: null, call: digest('t1') })
+  assert.deepEqual(await confirm(ctx({ FACTORY_FOREMAN_ASK: n3, FACTORY_FOREMAN_ASK_SESSION: 'x' }), { flags: {}, argv: [ 'approve', 'design', 'v1' ], bind: 'a' }), { via: 'claude-code-ask', session: null, call: digest('t1'), nonce: n3 })
   await assert.rejects(confirm(ctx({ FACTORY_FOREMAN_ASK: 'nope' }), { flags: {}, argv: [], bind: 'a' }), /malformed/)
 })
 
@@ -738,7 +738,10 @@ test('chat approval in Codex: the run uses its own tool call\'s ticket, and only
   try {
     assert.equal(decide({ session_id: 'th-1', turn_id: 'tu-1', transcript_path: transcript, cwd: asks, hook_event_name: 'PermissionRequest', model: 'gpt', permission_mode: 'default', tool_name: 'Bash', tool_input: { command: 'factory-foreman approve design v1' } }, { harness: 'codex' }), null)
   } finally { if (before === undefined) delete process.env.FACTORY_FOREMAN_ASKS_DIR; else process.env.FACTORY_FOREMAN_ASKS_DIR = before }
-  assert.deepEqual(await run('exec-4'), { via: 'codex-ask', session: digest('th-1'), call: digest('exec-4') })
+  // The ticket used up is named, so a note's confirmation can keep a receipt under it (D83).
+  const { nonce, ...how } = await run('exec-4')
+  assert.deepEqual(how, { via: 'codex-ask', session: digest('th-1'), call: digest('exec-4') })
+  assert.match(nonce, /^[a-f0-9]{32}$/)
   await assert.rejects(run('exec-4'), /Codex hook didn't check this command/)
 })
 

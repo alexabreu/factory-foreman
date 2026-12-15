@@ -196,7 +196,7 @@ Details, permissions and setup are in [github-app.md](github-app.md).
 
 ## Approvals
 
-Approving a Shape or Design, merging a slice and replacing a slice's frozen tests are a person's steps (D67).
+Approving a Shape or Design, merging a slice, replacing a slice's frozen tests and keeping or editing a note (D83) are a person's steps (D67).
 
 ```mermaid
 sequenceDiagram
@@ -245,8 +245,16 @@ approved head. The CLI still restacks the slices above with the person's login (
 The capture hook runs on `Stop`, `PreCompact` and `SessionEnd`. It reads only what's new in the transcript, keeps
 only the person's turns as sources (the agent's turns are context), and asks a small model for decisions, rejected
 options and questions. Each decision and rejected option carries why it was made and what else was considered, a
-sentence or two each and capped at about 300 characters, never the how (D80). They land in the issue's local log (`.factory-foreman/<n>/log.jsonl`) unconfirmed; the person keeps, edits or
-drops each one, and can edit the why and what was considered as they edit the text. The next checkpoint posts kept
+sentence or two each and capped at about 300 characters, never the how (D80). They land in the issue's local log (`.factory-foreman/<n>/log.jsonl`) unconfirmed;
+so does every decision or rejected option the agent writes with `note`, as a proposal labelled with the model and reasoning
+effort the session reports (`Proposed (<model>, <effort> effort)`, or `Proposed`), never the agent (D83). The person keeps, edits or
+drops each one, and can edit the why and what was considered as they edit the text. Keeping and editing go through the same ask as
+an approval: the guard shows each note in plain words, and the CLI keeps a receipt of the person's confirmation beside the approval
+tickets, bound to the note's exact words as shown; the log's op names it, and counts only with it (notes written and confirmed
+before D83 still count as they were). Like approvals, this guards against honest mistakes: an agent that sets out to forge local files
+under the person's own account isn't stopped locally. The Decisions row credits that login. The agent may drop a note no one kept;
+dropping a kept one asks the person. The guard refuses the agent's own writes to `log.jsonl`. Checkpoint posts without unconfirmed notes
+and counts them. The next checkpoint posts kept
 decisions and rejected options to the Decisions artifact (`| Date | Decision | Why | Considered | By | Step |`; rows
 written before D80 are read with those two cells empty, so the merge across versions keeps one of each; a note already
 in the table is never written again, so a why or considered added to it later leaves its row as it was) and kept questions to its

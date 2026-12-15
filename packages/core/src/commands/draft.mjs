@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { hash } from '../issue/records.mjs'
 import { parseDraft, splitFrontMatter, withFrontMatter, withoutChanges } from '../steps/structure.mjs'
 import { clearRounds } from '../review/rounds.mjs'
-import { noteContext, readLog } from '../state/local.mjs'
+import { noteContext, readLog, unconfirmedLabel } from '../state/local.mjs'
 import { after, approvedBody, loadIssue, requireStep, title } from './common.mjs'
 import { wireframesDir } from './wireframes.mjs'
 
@@ -28,7 +28,7 @@ export async function draft(ctx, { positionals, flags }) {
   const base = current?.version ?? 0
   const file = flags.draft ?? ctx.draftPath(step)
   // Since the latest recorded version: the same notes checkpoint will post or wait on.
-  const entries = entriesSince(readLog(ctx.stateDir()), info.latest?.at, step)
+  const entries = entriesSince(readLog(ctx.stateDir(), { env: ctx.env }), info.latest?.at, step)
 
   let stale = null
   let backup = null
@@ -59,7 +59,7 @@ export async function draft(ctx, { positionals, flags }) {
   if (backup) lines.push(`Your previous draft is at ${backup}; fold back in what should stay.`)
   if (step === 'design' && !shape) lines.push('Shape has no approved version yet; Design can be drafted but not checkpointed until it does.')
   lines.push('', entries.length ? `Notes since the latest version (${entries.length}):` : 'No notes since the latest version.')
-  for (const e of entries) lines.push(`- [${e.kind}${e.confirmed ? '' : ', unconfirmed: note --keep, --edit or --drop'}] ${e.id ? `${e.id}: ` : ''}${e.text}${noteContext(e)}`)
+  for (const e of entries) lines.push(`- [${e.kind}${e.confirmed ? '' : `, ${unconfirmedLabel(e)}: the person keeps it (note --keep, --edit) or you drop it (--drop)`}] ${e.id ? `${e.id}: ` : ''}${e.text}${noteContext(e)}`)
   const visual = shape ? parseDraft(shape).criteria.filter((c) => c.visual).map((c) => c.id) : []
   if (shape) lines.push('', `Approved Shape (${state.steps.shape.approvedCheckpoint.version}), acceptance criteria:`, ...parseDraft(shape).criteria.map((c) => `- ${c.id}: ${c.criterion}${c.visual ? ' (visual)' : ''}`))
   if (visual.length) lines.push('', `Wireframes: write ${join(wireframesDir(ctx.stateDir()), `${visual[0]}.html`)} for each visual criterion (${visual.join(', ')}), plus ${visual[0]}-<state>.html for an edge state, then run factory-foreman wireframes design. See references/design.md.`)

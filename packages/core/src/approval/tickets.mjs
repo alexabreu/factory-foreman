@@ -10,6 +10,16 @@ import { fileURLToPath } from 'node:url'
 
 export const asksDir = (env = process.env) => env.FACTORY_FOREMAN_ASKS_DIR || join(homedir(), '.factory-foreman', 'asks')
 export const NONCE = /^[a-f0-9]{32}$/
+
+// A person's confirmation of a note (D83), one file per confirmation, named by
+// the ticket it used up (or a fresh nonce at a terminal). It's kept beside the
+// tickets, where the guard keeps the agent from writing, so a keep or edit in
+// an issue's log counts only if one of these backs it.
+export const receiptsDir = (env = process.env) => join(asksDir(env), 'receipts')
+export function readReceipt(env, nonce) {
+  if (typeof nonce !== 'string' || !NONCE.test(nonce)) return null
+  try { return JSON.parse(readFileSync(join(receiptsDir(env), `${nonce}.json`), 'utf8')) } catch { return null }
+}
 export const quote = (w) => (/^[\w./=:@%+,-]+$/.test(w) ? w : `'${String(w).replace(/'/g, "'\\''")}'`)
 
 // A short digest: enough to match a record to the person's own chat history, not to read it.

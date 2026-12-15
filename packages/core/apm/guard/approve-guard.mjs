@@ -1,6 +1,6 @@
-// PreToolUse guard: an agent's shell may not approve, merge a slice, review or merge a pull request, or post a record; a
+// PreToolUse guard: an agent's shell may not approve, keep a note as the person's, merge a slice, review or merge a pull request, or post a record; a
 // person does those in their own terminal. Reads the hook payload on stdin and denies (see decide). Zero deps. It stops honest mistakes, not determined ones.
-import { chatDecision, editedPaths, factoryRepo, quote, ranDirectly, touchesOwnSettings, touchesPlugins } from './approve-ask.mjs'
+import { chatDecision, editedPaths, factoryRepo, quote, ranDirectly, touchesLog, touchesOwnSettings, touchesPlugins } from './approve-ask.mjs'
 const SKIP = new Set([ 'env', 'command', 'exec', 'nohup', 'time', 'sudo', 'xargs', 'builtin', 'nice', 'timeout', 'watch', 'stdbuf', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}', '--' ])
 const SHELLS = new Set([ 'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish' ]); const base = (t) => t.split('/').pop()
 const VALUE = new Set([ '--issue', '--draft', '--kind', '--step', '--slice', '--findings', '--reason', '--transcript', '--session', '--event', '-R', '--repo' ])
@@ -55,7 +55,7 @@ const GH_WRITE = (t) => !t.some((w, i) => (/^(-X|--method)$/.test(w) && /^GET$/i
 export function verdict(command, depth = 0, { gh = true } = {}) { // gh false: factory-foreman's own commands and files only (outside its repos)
   if (Array.isArray(command)) command = command.map(quote).join(' ')
   if (typeof command !== 'string' || !command.trim() || depth > 4) return null
-  if (/FACTORY_FOREMAN_ASK|--ask-ticket|\.factory-foreman\/(config|asks)/.test(command) || touchesPlugins(command)) return 'factory-foreman\'s approval tickets, its installed plugin and the person\'s own settings are not the agent\'s to touch.'
+  if (/FACTORY_FOREMAN_ASK|--ask-ticket|\.factory-foreman\/(config|asks)/.test(command) || touchesPlugins(command) || touchesLog(command)) return 'factory-foreman\'s approval tickets, its notes log, its installed plugin and the person\'s own settings are not the agent\'s to touch.'
   // Records come from factory-foreman itself: a terminal approval is only as strong as this.
   const nested = []; for (const words of lex(command, nested)) {
     const t = head(words)
@@ -65,7 +65,7 @@ export function verdict(command, depth = 0, { gh = true } = {}) { // gh false: f
     if (name === 'eval') nested.push(t.slice(1).join(' '))
     const isCli = name === 'factory-foreman' || /^cli\.m?js$/.test(name)
     const [ sub, next ] = isCli ? args(t.slice(1)) : []
-    if (sub === 'approve') return `factory-foreman ${sub} is for a person in their own terminal.`
+    if (sub === 'approve') return `factory-foreman ${sub} is for a person in their own terminal.`; const keeps = sub === 'note' && t.slice(1, t.includes('--') ? t.indexOf('--') : undefined).find((w) => /^--(keep|edit|drop)(=|$)/.test(w)); if (keeps) return `factory-foreman note ${keeps.replace(/=.*/, '')} is for a person in their own terminal.` // keeping or editing a note makes it the person's, and dropping a kept one is theirs too (D83); after a bare -- it's text
     if (sub === 'slice' && (next === 'merge' || (next === 'tests' && t.some((w) => /^--replace(=|$)/.test(w))))) return `factory-foreman slice ${next === 'merge' ? 'merge' : 'tests --replace'} is for a person in their own terminal.`
     if (name !== 'gh') continue
     const [ group, action, path ] = args(t.slice(1))
@@ -86,7 +86,7 @@ const deny = (why, copilot, code = copilot ? 0 : 2) => ({ code, stderr: code ===
 export function decide(payload, { harness } = {}) {
   let command = payload?.tool_input?.command ?? payload?.toolInput?.command; const args = payload?.toolArgs
   if (command === undefined && args !== undefined) { try { command = (typeof args === 'string' ? JSON.parse(args) : args)?.command } catch { command = args } }
-  if (editedPaths(payload)) return touchesOwnSettings(payload) ? deny('The person\'s own factory-foreman settings aren\'t yours to write; ask them.', COPILOT(payload)) : null; const reason = verdict(command, 0, { gh: factoryRepo(payload?.cwd) }); const chat = chatDecision(payload, command, reason, { lex, harness }) // the app asks the person
+  if (editedPaths(payload)) return touchesOwnSettings(payload) ? deny('The person\'s own factory-foreman settings and the issue\'s notes log aren\'t yours to write; ask them, or use factory-foreman note.', COPILOT(payload)) : null; const reason = verdict(command, 0, { gh: factoryRepo(payload?.cwd) }); const chat = chatDecision(payload, command, reason, { lex, harness }) // the app asks the person
   if (chat) return chat.pass ? null : chat.refuse ? deny(chat.refuse, false) : { code: 0, stdout: JSON.stringify(chat.ask ?? chat.respond) }; return reason ? deny(`${reason} Ask the person to run it.`, COPILOT(payload)) : null // pass: Codex's own rule asks
 }
 const UNREAD = 'The approve guard couldn\'t read this command, and it may approve or merge. Ask the person to run it.'

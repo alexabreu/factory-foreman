@@ -1,5 +1,5 @@
-# factory-foreman: Codex asks the person before an approval, a slice merge or a
-# test replacement. A plugin can't ship rules: copy this file into
+# factory-foreman: Codex asks the person before an approval, a slice merge, a
+# test replacement, or keeping, editing or dropping a note as their decision. A plugin can't ship rules: copy this file into
 # ~/.codex/rules/ (factory-foreman's setup file will do it for you). Its hooks refuse these commands where Codex
 # wouldn't ask the person ("Approve for me", Full access), and the command
 # itself refuses unless Codex asked.
@@ -65,4 +65,67 @@ prefix_rule(
     decision = "prompt",
     justification = "factory-foreman: replacing a slice's frozen tests is yours to confirm",
     match = ["pnpm exec factory-foreman slice tests --replace --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["factory-foreman", "note", "--keep"],
+    decision = "prompt",
+    justification = "factory-foreman: a note becomes your decision only when you confirm it",
+    match = ["factory-foreman note --keep 3f9a1c2e --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["npx", "factory-foreman", "note", "--keep"],
+    decision = "prompt",
+    justification = "factory-foreman: a note becomes your decision only when you confirm it",
+    match = ["npx factory-foreman note --keep 3f9a1c2e --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["pnpm", "exec", "factory-foreman", "note", "--keep"],
+    decision = "prompt",
+    justification = "factory-foreman: a note becomes your decision only when you confirm it",
+    match = ["pnpm exec factory-foreman note --keep 3f9a1c2e --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["factory-foreman", "note", "--edit"],
+    decision = "prompt",
+    justification = "factory-foreman: a note becomes your decision only when you confirm it",
+    match = ["factory-foreman note --edit 3f9a1c2e --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["npx", "factory-foreman", "note", "--edit"],
+    decision = "prompt",
+    justification = "factory-foreman: a note becomes your decision only when you confirm it",
+    match = ["npx factory-foreman note --edit 3f9a1c2e --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["pnpm", "exec", "factory-foreman", "note", "--edit"],
+    decision = "prompt",
+    justification = "factory-foreman: a note becomes your decision only when you confirm it",
+    match = ["pnpm exec factory-foreman note --edit 3f9a1c2e --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["factory-foreman", "note", "--drop"],
+    decision = "prompt",
+    justification = "factory-foreman: dropping a note you kept is yours to confirm",
+    match = ["factory-foreman note --drop 3f9a1c2e --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["npx", "factory-foreman", "note", "--drop"],
+    decision = "prompt",
+    justification = "factory-foreman: dropping a note you kept is yours to confirm",
+    match = ["npx factory-foreman note --drop 3f9a1c2e --issue 7"],
+)
+
+prefix_rule(
+    pattern = ["pnpm", "exec", "factory-foreman", "note", "--drop"],
+    decision = "prompt",
+    justification = "factory-foreman: dropping a note you kept is yours to confirm",
+    match = ["pnpm exec factory-foreman note --drop 3f9a1c2e --issue 7"],
 )

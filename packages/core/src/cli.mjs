@@ -33,7 +33,7 @@ const HELP = `factory-foreman ${version}
   start [<issue>]                      checks gh, the repo, the App and publishing; writes a starter config;
                                        with an issue, cuts factory-foreman/<issue> from the default branch
   note "<text>" [--kind decision|rejected|question] [--why "<text>"] [--considered "<text>"] [--blocking] [--step s] [--slice n]
-  note --keep <id> | --drop <id> | --edit <id> ["<text>"] [--why "<text>"] [--considered "<text>"]
+  note --keep <id> [<id>…] | --drop <id> | --edit <id> ["<text>"] [--why "<text>"] [--considered "<text>"]
   note --extract --transcript <path> [--session <id>] [--event <name>]   (from session hooks)
   draft <shape|design> [--reset]
   wireframes design [--draft <file>]   (renders the issue's wireframes/*.html with agent-browser)

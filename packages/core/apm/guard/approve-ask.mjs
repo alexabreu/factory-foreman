@@ -1,5 +1,5 @@
 // Approving from a Claude Code chat: instead of refusing `factory-foreman
-// approve …` or `slice merge …` in the agent's shell, the guard has Claude
+// approve …`, `slice merge …` or `note --keep …` in the agent's shell, the guard has Claude
 // Code ask the person, in the chat, with what the command would do. A merge
 // through gh is asked about too, in one fixed shape (merge-ask.mjs, D75).
 //
@@ -47,10 +47,12 @@ const single = (command, lex) => {
   return cmds.length === 1 && !nested.length && !cmds[0].some((w) => /[$`]/.test(w)) ? cmds[0] : null
 }
 export const plain = (command, lex) => { const words = single(command, lex); return words ? cliArgs(words) : null }
+// The refusals the person is asked about instead (approve-guard.mjs's verdict).
+export const ASKED = /^factory-foreman (approve|slice merge|slice tests --replace|note --keep|note --edit|note --drop) is for a person/
 // Which refusals are merges or reviews: merge-ask.mjs takes only a merge, in one fixed shape.
 const MERGE_REASON = /^(gh pr merge is for a person|Writing pull request reviews or merges through gh api)/
-const PLAIN = 'To be asked about it in the chat, run it as one plain command: `factory-foreman approve …` (or slice merge, or slice tests --replace), with nothing before it and no chains, pipes, redirects, variables or comments.'
-const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so approvals, merges and test replacements are refused here. Switch to default mode, or run it in your own terminal.`
+const PLAIN = 'To be asked about it in the chat, run it as one plain command: `factory-foreman approve …` (or slice merge, slice tests --replace, or note --keep, --edit or --drop), with nothing before it and no chains, pipes, redirects, variables or comments.'
+const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so approvals, merges, test replacements and kept notes are refused here. Switch to default mode, or run it in your own terminal.`
 
 // The CLI the hook runs: the plugin's own, shipped beside this hook. Never one
 // in the repo or on PATH, which the agent could have replaced, since the hook
@@ -64,6 +66,10 @@ const installed = () => configDirs().some((d) => PLUGIN_ROOT.startsWith(join(res
 // A shell command that changes something under an app's plugins folder: any
 // mention of one together with a command that writes. Reads are fine.
 const WRITES = /(^|[\s;&|(`])(rm|mv|cp|ln|sed\s+-i|perl\s+-p?i|tee|chmod|chown|install|rsync|truncate|dd|curl|wget|git|unzip|tar|patch|python3?|node|cat\s*>)\b|>/
+// An issue's notes log (.factory-foreman/<n>/log.jsonl, in any case, for case-insensitive disks) is the CLI's to write (D83).
+// Like the rest of the guard, it stops honest mistakes; the receipts are what a confirmation is checked against.
+const LOG = /(^|\/)\.factory-foreman\/[^/]+\/log\.jsonl$/i
+export const touchesLog = (command) => /log\.jsonl/i.test(command) && WRITES.test(command)
 export const touchesPlugins = (command) => /(\.claude|\.codex|CLAUDE_CONFIG_DIR|CODEX_HOME)/.test(command) && /plugins/.test(command) && WRITES.test(command)
 export function findCli() {
   const cli = join(PLUGIN_ROOT, 'bin', 'factory-foreman')
@@ -76,16 +82,20 @@ export const cleanEnv = (extra) => ({ ...withoutLoaders(process.env), ...extra }
 // again, or anyone repeating it) is asked about again, with the ticket's own
 // description: a ticket alone never approves without a person answering.
 function askAgain(payload, nonce) {
-  let summary = 'a factory-foreman approval, merge or test replacement'
+  let summary = 'a factory-foreman approval, merge, test replacement or kept note'
   let args = null
   try { const ticket = JSON.parse(readFileSync(join(asksDir(), `${nonce}.json`), 'utf8')); summary = ticket.summary ?? summary; args = ticket.argv } catch { /* described by the command alone */ }
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `${summary}\n\n${footer(args)}` } }
 }
 
+// How many notes a `note --keep` names: the words after --keep, up to the next option.
+const kept = (args) => { const at = args.indexOf('--keep'); if (at === -1) return 1; let k = 0; while (at + 1 + k < args.length && !args[at + 1 + k].startsWith('--')) k++; return k }
 // What Allow and Deny do, after the CLI's description of what is asked.
-const footer = (args) => (Array.isArray(args) && args[0] === 'approve'
-  ? 'Allow approves it as you, under your GitHub login. Deny leaves it unapproved.'
-  : 'Allow confirms it as you: it\'s posted under your GitHub login. Deny leaves it undone.')
+const footer = (args) => (!Array.isArray(args) ? 'Allow confirms it as you: it\'s posted under your GitHub login. Deny leaves it undone.'
+  : args[0] === 'approve' ? 'Allow approves it as you, under your GitHub login. Deny leaves it unapproved.'
+    : args[0] === 'note' && args.includes('--drop') ? 'Allow drops it as you, under your GitHub login. Deny leaves it kept.'
+      : args[0] === 'note' ? (kept(args) > 1 ? 'Allow keeps them as yours, under your GitHub login. Deny leaves them unconfirmed.' : 'Allow keeps it as yours, under your GitHub login. Deny leaves it unconfirmed.')
+        : 'Allow confirms it as you: it\'s posted under your GitHub login. Deny leaves it undone.')
 
 function chatAsk(payload, args) {
   if (!/^[\w-]{1,128}$/.test(payload.tool_use_id)) return { refuse: 'The tool call id looks wrong, so the approval can\'t be tied to it.' }
@@ -96,6 +106,8 @@ function chatAsk(payload, args) {
   if (run.status !== 0) return { refuse: String(run.stderr || run.stdout || run.error?.message || `it exited with code ${run.status}`).trim().replace(/^Refused: /, '').split('\n').slice(0, 12).join('\n') }
   let said
   try { said = JSON.parse(run.stdout) } catch { return { refuse: 'factory-foreman didn\'t say what it would do, so you can\'t be asked about it.' } }
+  // Nothing to ask (dropping a note no one has confirmed): the command runs as it is, and the CLI checks again.
+  if (said?.pass === true) return { pass: true }
   if (!NONCE.test(said?.nonce ?? '') || typeof said.summary !== 'string') return { refuse: 'factory-foreman\'s description was malformed.' }
   return { ask: { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `${said.summary}\n\n${footer(args)}`, updatedInput: { ...payload.tool_input, command: `FACTORY_FOREMAN_ASK=${said.nonce} ${[ cli, ...args ].map(quote).join(' ')}` } } } }
 }
@@ -113,7 +125,7 @@ export function chatDecision(payload, command, reason, { lex, harness }) {
     if (!ASKS.includes(payload.permission_mode)) return { refuse: modeRefusal(payload.permission_mode) }
     return mergeDecision(payload, command, single(command, lex))
   }
-  if (!/^factory-foreman (approve|slice merge|slice tests --replace) is for a person/.test(reason ?? '')) return null
+  if (!ASKED.test(reason ?? '')) return null
   if (!ASKS.includes(payload.permission_mode)) return { refuse: modeRefusal(payload.permission_mode) }
   const args = plain(command, lex)
   return args ? chatAsk(payload, args) : { refuse: PLAIN }
@@ -137,6 +149,7 @@ export function editedPaths(payload) {
 export const touchesOwnSettings = (payload) => {
   const paths = editedPaths(payload)
   if (!paths) return false
+  if (paths.some((f) => LOG.test(resolve(String(payload?.cwd ?? homedir()), String(f)).replace(/\\/g, '/')))) return true
   const roots = [ userDir(), join(homedir(), '.factory-foreman'), ...(installed() ? [ PLUGIN_ROOT ] : []) ].flatMap((d) => [ d, real(d) ]).map((d) => fold(`${resolve(d)}/`))
   return paths.some((f) => { const full = resolve(String(payload?.cwd ?? homedir()), f.replace(/^~(?=\/)/, homedir())); return [ full, real(full) ].some((p) => roots.some((r) => fold(`${p}/`).startsWith(r))) })
 }

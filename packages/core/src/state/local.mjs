@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto'
 import { appendFileSync, closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Refusal } from '../errors.mjs'
+import { digest, readReceipt } from '../approval/tickets.mjs'
 
 // The state folder's name, at a worktree's root.
 export const STATE_DIR = '.factory-foreman'
@@ -107,16 +108,50 @@ export const contextOf = (kind, values) => (takesContext(kind) ? Object.fromEntr
 // How a note's why and what was considered read wherever a person keeps, edits or drops it.
 export const noteContext = (e) => (takesContext(e.kind) ? ` (why: ${e.why || 'none given'}; considered: ${e.considered || 'none given'})` : '')
 
+// A decision the agent writes is a proposal until the person keeps it (D83).
+// It's labelled with the model and reasoning effort that proposed it (D8's
+// provenance), never with the agent or harness: just "Proposed" when the
+// session doesn't say. Claude Code sets CLAUDE_EFFORT, and ANTHROPIC_MODEL when
+// a model is chosen that way; Codex sets neither.
+export const proposer = (env) => ({ model: env.ANTHROPIC_MODEL || null, effort: env.CLAUDE_EFFORT || null })
+export const proposedLabel = (e) => {
+  const by = [ e.model, e.effort ? `${e.effort} effort` : null ].filter((x) => typeof x === 'string' && x)
+  return `Proposed${by.length ? ` (${by.join(', ')})` : ''}`
+}
+// How an unconfirmed note is labelled wherever it's listed: a proposal by its model, an extracted one as unconfirmed.
+export const unconfirmedLabel = (e) => (e.proposed ? proposedLabel(e) : 'unconfirmed')
+
 // The log is append-only, so a hook and a command writing at once can't lose
 // each other's lines. Entries get a short id; keeping, editing or dropping one
 // appends an op ({ "op": "keep", "id": … }) that readLog applies in order.
 export const newId = () => randomBytes(4).toString('hex')
 
+// From D83 on, a note counts as confirmed only when the person's confirmation
+// backs it: a keep or edit op (or a drop of a kept note) naming a receipt the
+// CLI kept beside the approval tickets, for this op, this login, and the
+// note's exact text, why and what was considered as they were shown. So a
+// replayed op, or a note rewritten after it was kept, doesn't count. A note
+// the agent proposed, or any written since D83, is held to that whatever else
+// the file says; one written before, by the old rules, still posts as it was.
+// Like approvals, this guards against honest mistakes: an agent that sets out
+// to forge files under the person's own account isn't stopped here.
+const D83 = Date.parse('2026-12-15T00:00:00Z')
+const legacy = (e) => e.proposed !== true && Date.parse(e.at) < D83
 export function appendLog(dir, entry) {
   appendFileSync(join(dir, 'log.jsonl'), `${JSON.stringify(entry)}\n`)
 }
 
-export function readLog(dir, { includeDropped = false } = {}) {
+// The text, why and what was considered an op sets.
+export const changeOf = (item) => Object.fromEntries([ 'text', ...CONTEXT ].filter((f) => typeof item?.[f] === 'string').map((f) => [ f, item[f] ]))
+// A note's identity and words, as the person was shown them and the receipt binds them.
+export const noteDigest = (e) => digest(JSON.stringify([ e.id, e.kind, e.text ?? '', e.why ?? '', e.considered ?? '' ]))
+// Whether the person's receipt backs this op on a note that, after it, reads as `after`.
+const backed = (env, item, after) => {
+  const r = readReceipt(env, item.receipt)
+  return Boolean(r && r.op === item.op && typeof item.by === 'string' && r.by === item.by && r.notes && r.notes[item.id] === noteDigest(after))
+}
+
+export function readLog(dir, { includeDropped = false, env = process.env } = {}) {
   const file = join(dir, 'log.jsonl')
   if (!existsSync(file)) return []
   const entries = []
@@ -133,22 +168,30 @@ export function readLog(dir, { includeDropped = false } = {}) {
     if (item.op) {
       const target = byId.get(item.id)
       if (!target) continue
-      if (item.op === 'keep') target.confirmed = true
-      else if (item.op === 'drop') target.dropped = true
-      else if (item.op === 'edit') {
-        // An edit changes the text, the why or what was considered; any of them keeps the note.
+      const old = legacy(target)
+      if (item.op === 'keep' || item.op === 'edit') {
+        // Either may carry the text, why or what was considered as the person saw them.
         const text = typeof item.text === 'string' && item.text.trim() ? item.text.trim() : null
         const fields = CONTEXT.filter((f) => typeof item[f] === 'string')
-        if (text) target.text = text
-        for (const f of fields) target[f] = summary(item[f])
-        if (text || fields.length) target.confirmed = true
+        const after = { ...target, ...(text ? { text } : {}), ...Object.fromEntries(fields.map((f) => [ f, summary(item[f]) ])) }
+        const person = backed(env, item, after)
+        if (!person && !old) continue
+        Object.assign(target, after)
+        // Before D83 an edit that changed nothing kept nothing; a backed one is the person's either way.
+        if (person || item.op === 'keep' || text || fields.length) target.confirmed = true
+        // Credited to whoever confirmed it (D83): their GitHub login.
+        if (person) target.confirmedBy = item.by
       }
+      // Dropping a note the person kept is theirs too.
+      else if (item.op === 'drop') { if (!target.confirmed || old || backed(env, item, target)) target.dropped = true }
       // Left for the person by a checkpoint, then posted by a later one.
       else if (item.op === 'defer') target.deferred = true
       else if (item.op === 'posted') target.posted = true
       continue
     }
     const entry = { ...item }
+    // Only a question, or a note from before D83, is confirmed by its own line.
+    if (entry.confirmed === true && entry.kind !== 'question' && !legacy(entry)) entry.confirmed = false
     entries.push(entry)
     if (typeof entry.id === 'string') byId.set(entry.id, entry)
   }

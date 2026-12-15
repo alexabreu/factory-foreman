@@ -13,10 +13,35 @@ To start on an issue, run `factory-foreman start <n>`. It checks the setup, writ
 a starter config when there's none, and cuts `factory-foreman/<n>`. Show the
 person its checklist as it is: each ✗ says what they have to do.
 
+## Work it out with the person, as it happens
+
+The person and you decide together how the feature should work. They can't see
+your work, only what you say in the chat, so bring it back as it happens:
+
+- As soon as a draft section is written, show it in plain words: what someone
+  using the feature will see, and the choices you made, each with why.
+- As soon as each reviewer returns, post its findings in plain words. With each
+  one, say what you suggest and why, and when you change the draft, show the
+  change (before and after).
+- Ask about any choice a person using the feature would notice, or that changes
+  scope, and wait for the answer. Don't settle it yourself and report later.
+  Only small fixes that make a criterion testable, without changing what it
+  promises, are yours to make. List them anyway. Once they answer, note what
+  they chose (below).
+- In a run with no person in it (claude -p, CI, FACTORY_FOREMAN_NO_PERSON=1,
+  or `review --headless`), there's no one to wait for: note the choice as an
+  open question instead, `factory-foreman note "<the choice>" --kind question
+  --blocking`, and go on.
+- Write criteria and choices in plain words. Put ids such as AC-2 in brackets
+  after the words, never in place of them.
+
+Progress alone ("review running", "posted") isn't enough: each message should
+leave the person something to agree with, change or answer.
+
 ## Note decisions as they happen
 
-Whenever the person decides something, rules something out, or asks something
-that has to be answered before you can go on, note it at once, in one sentence:
+Whenever a decision is made, an option ruled out, or something asked that has
+to be answered before you can go on, note it at once, in one sentence:
 
 ```sh
 factory-foreman note "Syncing between devices is out of scope" --step shape \
@@ -27,33 +52,41 @@ factory-foreman note "Can titles repeat?" --kind question --blocking --step shap
 
 Notes are the "how we got here" for the next version, and decisions become rows
 in the issue's Decisions artifact. Note the decision, not the conversation:
-`--why` is the reason the person gave or agreed to, `--considered` the
-alternatives set aside and why, a sentence each, never the how and never a link
-to the chat. Leave either out when nothing was said. Never put secrets, tokens
-or personal data in a note.
+`--why` is the reason given or agreed to, `--considered` the alternatives set
+aside and why, a sentence each, never the how and never a link to the chat.
+Leave either out when nothing was said. Never put secrets, tokens or personal
+data in a note.
 
-The session hooks also extract notes from the conversation as it goes (when
-enough has been said, and when the session is compacted or ends), on a
-`factory-foreman/<n>` branch. Those are guesses until the person confirms them:
-`draft` lists them as unconfirmed with an id, and checkpoint refuses while any
-logged since the step's latest version are left. Show each one to the person,
-with its why and what was considered, and run what they choose:
+A decision or rejected option you note is a proposal, even when you're writing
+down what the person just said: it's theirs only once they confirm it. The
+session hooks also extract notes from the conversation as it goes (when enough
+has been said, and when the session is compacted or ends), on a
+`factory-foreman/<n>` branch, only from what the person says (your own
+narration never becomes one); those are unconfirmed too. `draft` lists both
+with an id. Settle them before you checkpoint: checkpoint posts without the
+unconfirmed ones and only says how many it left. Show each one to the person in plain words, with its why and
+what was considered, and run what they choose, one plain command each, like an
+approval:
 
 ```sh
-factory-foreman note --keep 3f9a1c2e
+factory-foreman note --keep 3f9a1c2e 7b0d44a1
 factory-foreman note --edit 3f9a1c2e "Sharing lists is for a later issue"
 factory-foreman note --edit 3f9a1c2e --why "Lists are personal for now" --considered ""
 factory-foreman note --drop 3f9a1c2e
 ```
 
-Only confirmed notes reach GitHub.
+`--keep` and `--edit` make the note the person's decision, credited to their
+GitHub login, so Claude Code or Codex asks them, showing each note; their Allow
+(Codex: Approve) is what keeps it. `--keep` takes several ids, so one prompt
+settles a batch. Never answer for them or retry after they deny it. `--drop`
+on a note nobody kept asks no one: drop what they turn down. Dropping one they
+kept asks them too. Only confirmed notes reach GitHub. Never write the notes
+log yourself: the guard refuses it, and a note confirmed that way doesn't count.
 
-Notes are extracted only from what the person says; your own narration never
-becomes a note. In a session with no person in it (claude -p, CI, or a run
-marked FACTORY_FOREMAN_NO_PERSON=1), notes you write stay unconfirmed and
-`note --keep/--edit/--drop` refuses: leave them. Checkpoint posts without them
-and names them, and the person settles them later. Never keep or drop a note on
-the person's behalf.
+In a session with no person in it (claude -p, CI, or a run marked
+FACTORY_FOREMAN_NO_PERSON=1), `note --keep/--edit/--drop` refuses: leave the
+notes. Checkpoint posts without them and names them, and the person settles
+them later.
 
 ## Draft, check, checkpoint
 
@@ -70,7 +103,7 @@ the person's behalf.
    section. In Codex it checks the pages, then refuses:
    ask the person to run the command it names in their terminal, don't edit
    the draft meanwhile, then re-read the draft it updated and carry on.
-4. Show the person the draft and settle anything they raise.
+4. Show the person the draft and settle anything they raise (see above).
 5. Have it reviewed (below).
 6. `factory-foreman checkpoint shape` posts it as the next version. It posts
    through the App's publish workflow and waits for each run, printing its
@@ -110,8 +143,9 @@ Checkpoint refuses a draft that hasn't been reviewed exactly as it is now.
    Only in a harness without subagents, or in CI, does `factory-foreman review
    shape --headless` run every brief through the configured command instead.
 3. Each reviewer returns a JSON array of findings. Settle every one with the
-   person: `accepted` (they agree, nothing to change), `changed` (you changed
-   the draft) or `overruled` (with a reason the person gives).
+   person (see above), before `review save`: `accepted` (they agree, nothing
+   to change), `changed` (you changed the draft) or `overruled` (with a reason
+   the person gives).
 4. Write the settled findings to a file and save them:
 
    ```json
