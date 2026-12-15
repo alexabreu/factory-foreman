@@ -24,7 +24,10 @@ function clone() {
   return dir
 }
 
-function developer(world, login, { env = {}, isTTY = false, answer = '', config = {} } = {}) {
+// Where a person's confirmations are kept, per developer, never the real home folder.
+const asksEnv = () => ({ FACTORY_FOREMAN_ASKS_DIR: mkdtempSync(join(tmpdir(), 'ff-asks-')) })
+
+function developer(world, login, { env = asksEnv(), isTTY = false, answer = '', config = {} } = {}) {
   const cwd = clone()
   let minute = 0
   const ctxFor = () => ({

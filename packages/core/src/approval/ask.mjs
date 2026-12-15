@@ -28,7 +28,7 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync,
 import { join } from 'node:path'
 import { Refusal } from '../errors.mjs'
 import { agentShell, noPersonInLoop } from '../state/local.mjs'
-import { NONCE, asksDir, digest, openTickets } from './tickets.mjs'
+import { NONCE, asksDir, digest, openTickets, receiptsDir } from './tickets.mjs'
 
 const TTL = 10 * 60_000
 const TICKET = /^[a-f0-9]{32}\.json(\.(used|asked)-[\w-]+)?$/
@@ -110,7 +110,7 @@ function redeem(ctx, { argv, bind }) {
   if (codex && ticket.asked !== true) throw new Refusal(NOT_ASKED)
   if (codex && ticket.session !== (ctx.env.CODEX_THREAD_ID ?? null)) throw new Refusal('This approval\'s ticket is from another Codex chat. Ask again.')
   // The chat session and the tool call the person allowed, as digests: `factory-foreman verify` matches them to the transcript.
-  return { via: codex ? 'codex-ask' : 'claude-code-ask', session: ticket.session ? digest(ticket.session) : null, call: digest(ticket.toolUse) }
+  return { via: codex ? 'codex-ask' : 'claude-code-ask', session: ticket.session ? digest(ticket.session) : null, call: digest(ticket.toolUse), nonce }
 }
 
 // The one place a person confirms. On the describe run it stops here with the
@@ -122,4 +122,17 @@ export async function confirm(ctx, { flags, argv, bind, summary, question, no = 
   const answer = (await ctx.prompt(`${summary}\n${question} [y/N] `)).trim()
   if (!/^(y|yes)$/i.test(answer)) throw new Refusal(no)
   return { via: 'terminal' }
+}
+
+// Keeps a record that the person confirmed this (D83): under the nonce of the
+// ticket they used up, or a fresh one at their terminal. Returns the nonce,
+// which the issue's log carries so the confirmation can be checked.
+export function writeReceipt(ctx, how, record) {
+  const nonce = how.nonce ?? randomBytes(16).toString('hex')
+  const dir = receiptsDir(ctx.env)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const own = lstatSync(dir)
+  if (own.isSymbolicLink() || !own.isDirectory() || (process.getuid && own.uid !== process.getuid())) throw new Refusal(`${dir} isn't a folder of yours, so confirmations can't be kept there.`)
+  writeFileSync(join(dir, `${nonce}.json`), JSON.stringify({ ...record, via: how.via, at: ctx.now().toISOString() }), { flag: 'wx', mode: 0o600 })
+  return nonce
 }

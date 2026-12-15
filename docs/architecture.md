@@ -249,8 +249,10 @@ sentence or two each and capped at about 300 characters, never the how (D80). Th
 so does every decision or rejected option the agent writes with `note`, as a proposal labelled with the model and reasoning
 effort the session reports (`Proposed (<model>, <effort> effort)`, or `Proposed`), never the agent (D83). The person keeps, edits or
 drops each one, and can edit the why and what was considered as they edit the text. Keeping and editing go through the same ask as
-an approval: the guard shows each note in plain words, and the CLI records the person's GitHub login and how they confirmed it;
-the Decisions row credits that login. The agent may drop a note, which credits no one. The next checkpoint posts kept
+an approval: the guard shows each note in plain words, and the CLI keeps a receipt of the person's confirmation beside the approval
+tickets; the log's op names it, and counts only with it. The Decisions row credits that login. The agent may drop a note no one kept;
+dropping a kept one asks the person. The guard refuses the agent's own writes to `log.jsonl`. Checkpoint posts without unconfirmed notes
+and counts them. The next checkpoint posts kept
 decisions and rejected options to the Decisions artifact (`| Date | Decision | Why | Considered | By | Step |`; rows
 written before D80 are read with those two cells empty, so the merge across versions keeps one of each; a note already
 in the table is never written again, so a why or considered added to it later leaves its row as it was) and kept questions to its

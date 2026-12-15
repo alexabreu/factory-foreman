@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto'
 import { appendFileSync, closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Refusal } from '../errors.mjs'
+import { digest, readReceipt } from '../approval/tickets.mjs'
 
 // The state folder's name, at a worktree's root.
 export const STATE_DIR = '.factory-foreman'
@@ -125,15 +126,36 @@ export const unconfirmedLabel = (e) => (e.proposed ? proposedLabel(e) : 'unconfi
 // appends an op ({ "op": "keep", "id": … }) that readLog applies in order.
 export const newId = () => randomBytes(4).toString('hex')
 
+// From D83 on, a log opens with this line, written by the CLI. After it, a
+// note counts as confirmed only when the person's confirmation backs it: a
+// keep or edit op (or a drop of a kept note) that names a receipt the CLI kept
+// where the agent can't write, matching it exactly. A decision line that says
+// it's confirmed doesn't count; a question may. Lines before it are an older
+// log's, read as they were written, so notes confirmed before D83 still post.
+const CHECKED = 'd83'
 export function appendLog(dir, entry) {
-  appendFileSync(join(dir, 'log.jsonl'), `${JSON.stringify(entry)}\n`)
+  const file = join(dir, 'log.jsonl')
+  const head = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  const marker = head.split('\n').some((line) => { try { return JSON.parse(line)?.op === CHECKED } catch { return false } }) ? '' : `${JSON.stringify({ op: CHECKED })}\n`
+  appendFileSync(file, `${marker}${JSON.stringify(entry)}\n`)
 }
 
-export function readLog(dir, { includeDropped = false } = {}) {
+// The text, why and what was considered an op sets, as the receipt digests it.
+const NOTE_FIELDS = [ 'text', ...CONTEXT ]
+export const changeOf = (item) => Object.fromEntries(NOTE_FIELDS.filter((f) => typeof item?.[f] === 'string').map((f) => [ f, item[f] ]))
+export const changeDigest = (item) => digest(JSON.stringify(changeOf(item)))
+// Whether the person's receipt backs this op: same op, note, login and change.
+const backed = (env, item) => {
+  const r = readReceipt(env, item.receipt)
+  return Boolean(r && r.op === item.op && r.by === item.by && typeof item.by === 'string' && r.changes && r.changes[item.id] === changeDigest(item))
+}
+
+export function readLog(dir, { includeDropped = false, env = process.env } = {}) {
   const file = join(dir, 'log.jsonl')
   if (!existsSync(file)) return []
   const entries = []
   const byId = new Map()
+  let checked = false
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     if (!line) continue
     let item
@@ -143,27 +165,32 @@ export function readLog(dir, { includeDropped = false } = {}) {
       continue
     }
     if (!item || typeof item !== 'object') continue
+    if (item.op === CHECKED) { checked = true; continue }
     if (item.op) {
       const target = byId.get(item.id)
       if (!target) continue
-      // Who confirmed it, when the person did through the ask (D83): their GitHub login.
-      const confirm = () => { target.confirmed = true; if (item.via && typeof item.by === 'string') target.confirmedBy = item.by }
-      if (item.op === 'keep') confirm()
-      else if (item.op === 'drop') target.dropped = true
-      else if (item.op === 'edit') {
-        // An edit changes the text, the why or what was considered; any of them keeps the note.
+      const person = !checked || backed(env, item)
+      if (item.op === 'keep' || item.op === 'edit') {
+        if (!person) continue
+        // Either may carry the text, why or what was considered as the person saw them.
         const text = typeof item.text === 'string' && item.text.trim() ? item.text.trim() : null
         const fields = CONTEXT.filter((f) => typeof item[f] === 'string')
         if (text) target.text = text
         for (const f of fields) target[f] = summary(item[f])
-        if (text || fields.length) confirm()
+        // Before D83 an edit that changed nothing kept nothing; since, every backed one is the person's.
+        if (checked || item.op === 'keep' || text || fields.length) target.confirmed = true
+        // Credited to whoever confirmed it (D83): their GitHub login.
+        if (checked) target.confirmedBy = item.by
       }
+      // Dropping a note the person kept is theirs too.
+      else if (item.op === 'drop') { if (!target.confirmed || person) target.dropped = true }
       // Left for the person by a checkpoint, then posted by a later one.
       else if (item.op === 'defer') target.deferred = true
       else if (item.op === 'posted') target.posted = true
       continue
     }
     const entry = { ...item }
+    if (checked && entry.confirmed === true && entry.kind !== 'question') entry.confirmed = false
     entries.push(entry)
     if (typeof entry.id === 'string') byId.set(entry.id, entry)
   }

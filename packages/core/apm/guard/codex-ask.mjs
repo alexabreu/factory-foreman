@@ -53,9 +53,9 @@ export function notAsked(transcript) {
 }
 
 // The forms the rule makes Codex ask about: factory-foreman, npx factory-foreman or pnpm exec factory-foreman, then
-// approve, slice merge, slice tests --replace, note --keep or note --edit, in that order.
-const FORM = /^(npx |pnpm exec )?factory-foreman (approve|slice merge|slice tests --replace|note --keep|note --edit)( |$)/
-const PLAIN = 'To be asked about it in Codex, run it as one plain command starting `factory-foreman approve …`, `factory-foreman slice merge …`, `factory-foreman slice tests --replace …`, `factory-foreman note --keep …` or `factory-foreman note --edit …`, with nothing before it and no chains, pipes, redirects, variables or comments.'
+// approve, slice merge, slice tests --replace, or note --keep, --edit or --drop, in that order.
+const FORM = /^(npx |pnpm exec )?factory-foreman (approve|slice merge|slice tests --replace|note --keep|note --edit|note --drop)( |$)/
+const PLAIN = 'To be asked about it in Codex, run it as one plain command starting `factory-foreman approve …`, `factory-foreman slice merge …`, `factory-foreman slice tests --replace …`, or `factory-foreman note --keep …`, `--edit …` or `--drop …`, with nothing before it and no chains, pipes, redirects, variables or comments.'
 const sameArgs = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const denyRequest = (message) => ({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message } } })
 

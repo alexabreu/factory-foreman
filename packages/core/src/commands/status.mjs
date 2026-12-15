@@ -29,7 +29,7 @@ export async function status(ctx) {
         : `${latest} awaiting approval${approved ? ` (${approved} approved)` : ''}`
     lines.push(`${title(step)}: ${line}`)
   }
-  const questions = openQuestions(readLog(ctx.stateDir()), state.steps)
+  const questions = openQuestions(readLog(ctx.stateDir(), { env: ctx.env }), state.steps)
   lines.push(questions.length ? `Open blocking questions (${questions.length}):` : 'Open blocking questions: none')
   for (const q of questions) lines.push(`- ${q.text}${q.step ? ` (${q.step})` : ''}`)
   // Slices from this checkout's record of them; one pinned below the approved

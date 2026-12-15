@@ -63,8 +63,8 @@ session hooks also extract notes from the conversation as it goes (when enough
 has been said, and when the session is compacted or ends), on a
 `factory-foreman/<n>` branch, only from what the person says (your own
 narration never becomes one); those are unconfirmed too. `draft` lists both
-with an id, and checkpoint refuses while any logged since the step's latest
-version are left. Show each one to the person in plain words, with its why and
+with an id. Settle them before you checkpoint: checkpoint posts without the
+unconfirmed ones and only says how many it left. Show each one to the person in plain words, with its why and
 what was considered, and run what they choose, one plain command each, like an
 approval:
 
@@ -79,7 +79,9 @@ factory-foreman note --drop 3f9a1c2e
 GitHub login, so Claude Code or Codex asks them, showing each note; their Allow
 (Codex: Approve) is what keeps it. `--keep` takes several ids, so one prompt
 settles a batch. Never answer for them or retry after they deny it. `--drop`
-asks no one: drop what they turn down. Only confirmed notes reach GitHub.
+on a note nobody kept asks no one: drop what they turn down. Dropping one they
+kept asks them too. Only confirmed notes reach GitHub. Never write the notes
+log yourself: the guard refuses it, and a note confirmed that way doesn't count.
 
 In a session with no person in it (claude -p, CI, or a run marked
 FACTORY_FOREMAN_NO_PERSON=1), `note --keep/--edit/--drop` refuses: leave the
