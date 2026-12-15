@@ -18,8 +18,8 @@ the hooks, the skill and the reviewer agents:
 | Command | What it does |
 | --- | --- |
 | `start [<issue>]` | Checks gh, the GitHub remote, the App, publishing and agent-browser, each with what to do; writes a starter `factory-foreman.config.json` from `package.json` when there's none (never overwrites); with an issue, once the default branch on GitHub has a valid config and the tree is clean, cuts `factory-foreman/<issue>` from it, or switches to the one there is, and pushes nothing. Exits 2 while a check fails |
-| `note "<text>" [--kind decision\|rejected\|question] [--why "<text>"] [--considered "<text>"] [--blocking] [--step s] [--slice n]` | Logs a decision in your private log for the issue, with why it was made and what else was considered |
-| `note --keep <id>` / `--edit <id> ["<text>"] [--why "<text>"] [--considered "<text>"]` / `--drop <id>` | Confirms, rewrites or discards a note extracted from a session |
+| `note "<text>" [--kind decision\|rejected\|question] [--why "<text>"] [--considered "<text>"] [--blocking] [--step s] [--slice n]` | Logs a decision in your private log for the issue, with why it was made and what else was considered; a decision or rejected option is a proposal until the person keeps it |
+| `note --keep <id> [<id>…]` / `--edit <id> ["<text>"] [--why "<text>"] [--considered "<text>"]` / `--drop <id>` | Keeps or rewrites a proposed or extracted note as the person's decision (they confirm it, like an approval), or discards it |
 | `note --extract --transcript <path> [--session <id>] [--event <name>]` | Extracts notes from a session transcript (run by the session hooks) |
 | `draft <shape\|design> [--reset]` | Prints the drafting brief and writes the draft file |
 | `wireframes design` | Renders each wireframe page to PNG with agent-browser, makes pages and images one local commit by the App, and links them in the draft at that commit; the App publishes it with the Design |

@@ -1,5 +1,5 @@
 // Approving from a Claude Code chat: instead of refusing `factory-foreman
-// approve …` or `slice merge …` in the agent's shell, the guard has Claude
+// approve …`, `slice merge …` or `note --keep …` in the agent's shell, the guard has Claude
 // Code ask the person, in the chat, with what the command would do. A merge
 // through gh is asked about too, in one fixed shape (merge-ask.mjs, D75).
 //
@@ -47,10 +47,12 @@ const single = (command, lex) => {
   return cmds.length === 1 && !nested.length && !cmds[0].some((w) => /[$`]/.test(w)) ? cmds[0] : null
 }
 export const plain = (command, lex) => { const words = single(command, lex); return words ? cliArgs(words) : null }
+// The refusals the person is asked about instead (approve-guard.mjs's verdict).
+export const ASKED = /^factory-foreman (approve|slice merge|slice tests --replace|note --keep|note --edit) is for a person/
 // Which refusals are merges or reviews: merge-ask.mjs takes only a merge, in one fixed shape.
 const MERGE_REASON = /^(gh pr merge is for a person|Writing pull request reviews or merges through gh api)/
-const PLAIN = 'To be asked about it in the chat, run it as one plain command: `factory-foreman approve …` (or slice merge, or slice tests --replace), with nothing before it and no chains, pipes, redirects, variables or comments.'
-const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so approvals, merges and test replacements are refused here. Switch to default mode, or run it in your own terminal.`
+const PLAIN = 'To be asked about it in the chat, run it as one plain command: `factory-foreman approve …` (or slice merge, slice tests --replace, note --keep or note --edit), with nothing before it and no chains, pipes, redirects, variables or comments.'
+const modeRefusal = (mode) => `In ${mode} mode Claude Code wouldn't ask you, so approvals, merges, test replacements and kept notes are refused here. Switch to default mode, or run it in your own terminal.`
 
 // The CLI the hook runs: the plugin's own, shipped beside this hook. Never one
 // in the repo or on PATH, which the agent could have replaced, since the hook
@@ -76,7 +78,7 @@ export const cleanEnv = (extra) => ({ ...withoutLoaders(process.env), ...extra }
 // again, or anyone repeating it) is asked about again, with the ticket's own
 // description: a ticket alone never approves without a person answering.
 function askAgain(payload, nonce) {
-  let summary = 'a factory-foreman approval, merge or test replacement'
+  let summary = 'a factory-foreman approval, merge, test replacement or kept note'
   let args = null
   try { const ticket = JSON.parse(readFileSync(join(asksDir(), `${nonce}.json`), 'utf8')); summary = ticket.summary ?? summary; args = ticket.argv } catch { /* described by the command alone */ }
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `${summary}\n\n${footer(args)}` } }
@@ -113,7 +115,7 @@ export function chatDecision(payload, command, reason, { lex, harness }) {
     if (!ASKS.includes(payload.permission_mode)) return { refuse: modeRefusal(payload.permission_mode) }
     return mergeDecision(payload, command, single(command, lex))
   }
-  if (!/^factory-foreman (approve|slice merge|slice tests --replace) is for a person/.test(reason ?? '')) return null
+  if (!ASKED.test(reason ?? '')) return null
   if (!ASKS.includes(payload.permission_mode)) return { refuse: modeRefusal(payload.permission_mode) }
   const args = plain(command, lex)
   return args ? chatAsk(payload, args) : { refuse: PLAIN }

@@ -22,7 +22,7 @@
 import { spawnSync } from 'node:child_process'
 import { closeSync, existsSync, fstatSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { openTickets } from '../../src/approval/tickets.mjs'
-import { cleanEnv, findCli, plain } from './approve-ask.mjs'
+import { ASKED, cleanEnv, findCli, plain } from './approve-ask.mjs'
 
 // The latest turn_context is near the end: each turn writes one. Further back than this, the chat can't be read.
 const TAIL = 8 * 1024 * 1024
@@ -53,9 +53,9 @@ export function notAsked(transcript) {
 }
 
 // The forms the rule makes Codex ask about: factory-foreman, npx factory-foreman or pnpm exec factory-foreman, then
-// approve, slice merge or slice tests --replace, in that order.
-const FORM = /^(npx |pnpm exec )?factory-foreman (approve|slice merge|slice tests --replace)( |$)/
-const PLAIN = 'To be asked about it in Codex, run it as one plain command starting `factory-foreman approve …`, `factory-foreman slice merge …` or `factory-foreman slice tests --replace …`, with nothing before it and no chains, pipes, redirects, variables or comments.'
+// approve, slice merge, slice tests --replace, note --keep or note --edit, in that order.
+const FORM = /^(npx |pnpm exec )?factory-foreman (approve|slice merge|slice tests --replace|note --keep|note --edit)( |$)/
+const PLAIN = 'To be asked about it in Codex, run it as one plain command starting `factory-foreman approve …`, `factory-foreman slice merge …`, `factory-foreman slice tests --replace …`, `factory-foreman note --keep …` or `factory-foreman note --edit …`, with nothing before it and no chains, pipes, redirects, variables or comments.'
 const sameArgs = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const denyRequest = (message) => ({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message } } })
 
@@ -88,7 +88,7 @@ function markAsked(payload, args) {
 // The chat's answer for a Codex command, or null to leave it to the guard's own rules.
 export function codexDecision(payload, command, reason, { lex }) {
   if (typeof payload?.session_id !== 'string' || typeof payload?.tool_input?.command !== 'string') return null
-  if (!/^factory-foreman (approve|slice merge|slice tests --replace) is for a person/.test(reason ?? '')) return null
+  if (!ASKED.test(reason ?? '')) return null
   const request = payload.hook_event_name === 'PermissionRequest'
   const refuse = (why) => (request ? { respond: denyRequest(why) } : { refuse: why })
   const args = FORM.test(command.trim()) ? plain(command, lex) : null

@@ -107,6 +107,19 @@ export const contextOf = (kind, values) => (takesContext(kind) ? Object.fromEntr
 // How a note's why and what was considered read wherever a person keeps, edits or drops it.
 export const noteContext = (e) => (takesContext(e.kind) ? ` (why: ${e.why || 'none given'}; considered: ${e.considered || 'none given'})` : '')
 
+// A decision the agent writes is a proposal until the person keeps it (D83).
+// It's labelled with the model and reasoning effort that proposed it (D8's
+// provenance), never with the agent or harness: just "Proposed" when the
+// session doesn't say. Claude Code sets CLAUDE_EFFORT, and ANTHROPIC_MODEL when
+// a model is chosen that way; Codex sets neither.
+export const proposer = (env) => ({ model: env.ANTHROPIC_MODEL || null, effort: env.CLAUDE_EFFORT || null })
+export const proposedLabel = (e) => {
+  const by = [ e.model, e.effort ? `${e.effort} effort` : null ].filter((x) => typeof x === 'string' && x)
+  return `Proposed${by.length ? ` (${by.join(', ')})` : ''}`
+}
+// How an unconfirmed note is labelled wherever it's listed: a proposal by its model, an extracted one as unconfirmed.
+export const unconfirmedLabel = (e) => (e.proposed ? proposedLabel(e) : 'unconfirmed')
+
 // The log is append-only, so a hook and a command writing at once can't lose
 // each other's lines. Entries get a short id; keeping, editing or dropping one
 // appends an op ({ "op": "keep", "id": … }) that readLog applies in order.
@@ -133,7 +146,9 @@ export function readLog(dir, { includeDropped = false } = {}) {
     if (item.op) {
       const target = byId.get(item.id)
       if (!target) continue
-      if (item.op === 'keep') target.confirmed = true
+      // Who confirmed it, when the person did through the ask (D83): their GitHub login.
+      const confirm = () => { target.confirmed = true; if (item.via && typeof item.by === 'string') target.confirmedBy = item.by }
+      if (item.op === 'keep') confirm()
       else if (item.op === 'drop') target.dropped = true
       else if (item.op === 'edit') {
         // An edit changes the text, the why or what was considered; any of them keeps the note.
@@ -141,7 +156,7 @@ export function readLog(dir, { includeDropped = false } = {}) {
         const fields = CONTEXT.filter((f) => typeof item[f] === 'string')
         if (text) target.text = text
         for (const f of fields) target[f] = summary(item[f])
-        if (text || fields.length) target.confirmed = true
+        if (text || fields.length) confirm()
       }
       // Left for the person by a checkpoint, then posted by a later one.
       else if (item.op === 'defer') target.deferred = true

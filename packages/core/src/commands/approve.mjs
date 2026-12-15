@@ -6,15 +6,10 @@ import { statusLine } from '../issue/status.mjs'
 import { parseDraft } from '../steps/structure.mjs'
 import { loadSlice } from '../slices/state.mjs'
 import { ciSummary, finishMerge, mergeChecks, sliceNumber } from './slice.mjs'
-import { confirm, requireTerminal } from '../approval/ask.mjs'
+import { confirm, issueName, plainText as plain, requireTerminal } from '../approval/ask.mjs'
 import { approvedBody, loadIssue, requireStep, title, today } from './common.mjs'
 
 const WRITE = new Set([ 'admin', 'maintain', 'write' ])
-// Control characters are stripped, so the text shown is the text approved.
-const plain = (s) => String(s ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim()
-// '#7 “Its title”', or '#7' when it has none. Curly quotes in the title become
-// straight ones, so the title can't close the quote and add text that reads as context.
-const issueName = (n, issue) => { const t = plain(issue?.title).replace(/[“”]/g, '"'); return t ? `#${n} “${t}”` : `#${n}` }
 
 // factory-foreman approve <shape|design> v<N>
 // Confirmed by the person (in their chat when the harness asks them, or at

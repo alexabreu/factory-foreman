@@ -45,16 +45,18 @@ test('the Codex plugin: the same plugin folder, its own manifest and hooks, and 
   // The rule makes Codex ask about exactly the commands the hooks check, in each form they accept.
   const rules = readFileSync(new URL('codex/factory-foreman.rules', root), 'utf8')
   const patterns = [ ...rules.matchAll(/pattern = (\[.*\]),/g) ].map((m) => JSON.parse(m[1]).join(' '))
-  assert.deepEqual(patterns.sort(), [ 'approve', 'slice merge', 'slice tests --replace' ].flatMap((t) => [ 'factory-foreman', 'npx factory-foreman', 'pnpm exec factory-foreman' ].map((h) => `${h} ${t}`)).sort())
+  assert.deepEqual(patterns.sort(), [ 'approve', 'slice merge', 'slice tests --replace', 'note --keep', 'note --edit' ].flatMap((t) => [ 'factory-foreman', 'npx factory-foreman', 'pnpm exec factory-foreman' ].map((h) => `${h} ${t}`)).sort())
   assert.ok([ ...rules.matchAll(/decision = "(\w+)"/g) ].every((m) => m[1] === 'prompt'))
 })
 
 // Where Codex is installed, Codex itself reads the rule (and checks each rule's match examples as it loads).
-test('Codex reads the rule: it asks about approvals, merges and test replacements, and nothing else', { skip: !spawnSync('codex', [ '--version' ]).stdout?.length && 'Codex isn\'t installed' }, () => {
+test('Codex reads the rule: it asks about approvals, merges, test replacements and kept notes, and nothing else', { skip: !spawnSync('codex', [ '--version' ]).stdout?.length && 'Codex isn\'t installed' }, () => {
   const check = (...command) => JSON.parse(execFileSync('codex', [ 'execpolicy', 'check', '--rules', fileURLToPath(new URL('codex/factory-foreman.rules', root)), '--', ...command ], { encoding: 'utf8' })).decision ?? null
   assert.equal(check('factory-foreman', 'approve', 'slice', '2', '--issue', '7'), 'prompt')
   assert.equal(check('pnpm', 'exec', 'factory-foreman', 'slice', 'tests', '--replace', '2'), 'prompt')
   assert.equal(check('npx', 'factory-foreman', 'slice', 'merge', '2'), 'prompt')
+  assert.equal(check('factory-foreman', 'note', '--keep', '3f9a1c2e', 'ab12cd34'), 'prompt')
+  assert.equal(check('factory-foreman', 'note', '--drop', '3f9a1c2e'), null)
   assert.equal(check('factory-foreman', 'slice', 'tests', '2', '--save'), null)
   assert.equal(check('factory-foreman', 'show'), null)
 })

@@ -44,6 +44,12 @@ export function confirmPath(ctx, flags) {
   return 'terminal'
 }
 
+// Text shown in a prompt, on one line with control characters stripped, so the text shown is the text confirmed.
+export const plainText = (s) => String(s ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim()
+// '#7 “Its title”', or '#7' when it has none. Curly quotes in the title become
+// straight ones, so the title can't close the quote and add text that reads as context.
+export const issueName = (n, issue) => { const t = plainText(issue?.title).replace(/[“”]/g, '"'); return t ? `#${n} “${t}”` : `#${n}` }
+
 export function requireTerminal(ctx, flags, what) {
   if (confirmPath(ctx, flags) !== 'terminal') return
   const blocked = agentShell({ env: ctx.env, isTTY: ctx.isTTY })

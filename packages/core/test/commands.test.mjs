@@ -11,7 +11,7 @@ import { main } from '../src/cli.mjs'
 import { DEFAULTS } from '../src/config/load.mjs'
 import { parseRecords } from '../src/issue/records.mjs'
 import { getSection } from '../src/issue/sections.mjs'
-import { stateDir, worktreeDraftPath } from '../src/state/local.mjs'
+import { readLog, stateDir, worktreeDraftPath } from '../src/state/local.mjs'
 import { fakeGitHub } from './fixtures/github.mjs'
 import { DESIGN, SHAPE, WIREFRAME_COMMIT, WIREFRAME_PNG } from './structure.test.mjs'
 
@@ -62,7 +62,10 @@ test('two developers, a stale refusal, approval and the changelog', async () => 
   // Both start from nothing.
   assert.equal((await ana.run('draft', 'shape')).code, 0)
   assert.equal((await ben.run('draft', 'shape')).code, 0)
-  assert.equal((await ana.run('note', 'Syncing is out of scope', '--step', 'shape')).code, 0)
+  const proposed = await ana.run('note', 'Syncing is out of scope', '--step', 'shape', '--json')
+  // The agent's decision is a proposal until a person keeps it, and it's credited to whoever does (D83).
+  const kept = await main([ 'note', '--keep', JSON.parse(proposed.out).id ], () => ({ ...ana.ctx(), isTTY: true, prompt: async () => 'y', github: () => world.as('cara') }))
+  assert.equal(kept.code, 0, kept.err)
 
   writeDraft(ana.draft('shape'), SHAPE)
   const first = await ana.run('checkpoint', 'shape')
@@ -88,7 +91,7 @@ test('two developers, a stale refusal, approval and the changelog', async () => 
   assert.match(changelog, /-Syncing between devices\.\n\+Syncing between devices, and sharing lists\./)
   assert.match(getSection(issue.body, 'changelog'), /Shape v1 by @ana \(first version\)\n- 2026-11-10: Shape v2 by @ben \(\+1 −1 lines\)/)
   const decisions = () => issue.artifacts.find((a) => a.versions.at(-1).name === 'Decisions').versions.at(-1).body
-  assert.match(decisions(), /\| Syncing is out of scope <!-- note:\w+ --> \| {2}\| {2}\| @ana \| Shape v1 \|/)
+  assert.match(decisions(), /\| Syncing is out of scope <!-- note:\w+ --> \| {2}\| {2}\| @cara \| Shape v1 \|/)
   assert.match(getSection(issue.body, 'decisions'), /decisions? so far: see the Decisions artifact/)
   assert.match(getSection(issue.body, 'status'), /Shape v2 awaiting approval/)
   assert.ok(issue.body.startsWith('<!-- factory-foreman:status -->'))
@@ -220,9 +223,13 @@ test('note validates its flags; an unchanged draft is not posted', async () => {
   assert.equal(noted.why, 'Fewer taps')
   assert.ok(noted.considered.length <= 300 && noted.considered.endsWith('hidden…'), noted.considered)
   assert.deepEqual([ JSON.parse((await ana.run('note', 'No reason', '--json')).out).why, JSON.parse((await ana.run('note', 'Clear it', '--why', '', '--json')).out).why ], [ '', '' ])
+  // Decisions noted by the agent are proposals; dropping them asks no one.
+  const proposals = readLog(stateDir(ana.cwd, 7)).filter((e) => !e.confirmed)
+  assert.deepEqual(proposals.map((e) => e.proposed), [ true, true, true ])
+  for (const e of proposals) assert.equal((await ana.run('note', '--drop', e.id)).code, 0)
   await ana.run('draft', 'shape')
   writeDraft(ana.draft('shape'), SHAPE)
-  await ana.run('checkpoint', 'shape')
+  assert.equal((await ana.run('checkpoint', 'shape')).code, 0)
   await ana.run('draft', 'shape', '--reset')
   assert.match((await ana.run('checkpoint', 'shape')).err, /nothing to post/)
 })
@@ -446,7 +453,7 @@ test('note checks --step and --slice, and -- ends the flags', async () => {
   const ana = developer(world, 'ana')
   assert.match((await ana.run('note', 'x', '--step', 'build')).err, /--step is shape or design/)
   assert.match((await ana.run('note', 'x', '--slice', 'abc')).err, /--slice is a slice number/)
-  assert.match((await ana.run('note', '--', '--kind', 'is text here')).out, /Noted decision \([0-9a-f]{8}\): --kind is text here/)
+  assert.match((await ana.run('note', '--', '--kind', 'is text here')).out, /Proposed decision \([0-9a-f]{8}\): --kind is text here/)
 })
 
 test('a Changelog write that lands just before ours, from the version we read, is kept', async () => {

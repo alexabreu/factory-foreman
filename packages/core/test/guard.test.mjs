@@ -10,6 +10,10 @@ import { decide, verdict } from '../apm/guard/approve-guard.mjs'
 
 const DENIED = [
   'factory-foreman approve shape v2',
+  'factory-foreman note --keep 3f9a1c2e 7b0d44a1',
+  'npx factory-foreman note --edit 3f9a1c2e "Sharing is later"',
+  'factory-foreman note --keep=3f9a1c2e',
+  'cd x && factory-foreman note --issue 7 --keep 3f9a1c2e',
   'factory-foreman approve slice 1',
   'npx factory-foreman@latest approve slice 1',
   "gh pr comment 2 --body '<!-- factory-''foreman:record {} -->'",
@@ -118,6 +122,9 @@ const DENIED = [
 ]
 
 const ALLOWED = [
+  'factory-foreman note --drop 3f9a1c2e',
+  'factory-foreman note "Use a select" --why "Fewer taps"',
+  'factory-foreman note -- --keep is only text here',
   'grep -rn "factory-foreman:record" packages/core/src',
   "gh pr comment 2 --body \"$(cat <<'EOF'\nLooks good.\nEOF\n)\"",
   'gh pr comment 2 --body "looks good"',
@@ -279,6 +286,14 @@ test('in a Claude Code chat, approve and slice merge ask the person instead of r
     const mergeAsk = JSON.parse(claude('factory-foreman slice merge 1').stdout).hookSpecificOutput
     assert.equal(mergeAsk.permissionDecision, 'ask')
     assert.match(mergeAsk.permissionDecisionReason, /\n\nAllow confirms it as you: it's posted under your GitHub login\. Deny leaves it undone\.$/)
+    // Keeping or editing a note is the person's decision, asked the same way (D83); dropping one isn't.
+    for (const [ cmd, words ] of [ [ 'factory-foreman note --keep 3f9a1c2e 7b0d44a1', 'note --keep 3f9a1c2e 7b0d44a1' ], [ 'factory-foreman note --edit 3f9a1c2e "Sharing is later"', "note --edit 3f9a1c2e 'Sharing is later'" ] ]) {
+      const note = JSON.parse(claude(cmd).stdout).hookSpecificOutput
+      assert.equal(note.permissionDecision, 'ask', cmd)
+      assert.equal(note.updatedInput.command, `FACTORY_FOREMAN_ASK=${'a'.repeat(32)} ${join(bin, 'factory-foreman')} ${words}`, cmd)
+    }
+    assert.match(claude('factory-foreman note --keep 3f9a1c2e && echo kept').stderr, /one plain command: `factory-foreman approve …` \(or slice merge, slice tests --replace, note --keep or note --edit\)/)
+    assert.equal(claude('factory-foreman note --drop 3f9a1c2e'), null)
     // Modes that wouldn't ask, chained commands, Codex, and hand-made tickets are refused.
     assert.match(claude('factory-foreman approve design v2', { permission_mode: 'bypassPermissions' }).stderr, /In bypassPermissions mode Claude Code wouldn't ask you/)
     assert.match(claude('factory-foreman approve design v2', { permission_mode: 'dontAsk' }).stderr, /dontAsk/)
@@ -388,7 +403,7 @@ console.log(JSON.stringify({ summary: 's', nonce }))
     assert.match(codex('factory-foreman slice merge 1', { transcript_path: chat('old', { approval_policy: 'on-request' }) }).stderr, /can't tell from this Codex chat/)
     // Only the forms the rule asks about, as one plain command.
     // Each form, checked and then asked about, finds its own ticket.
-    for (const [ cmd, words ] of [ [ 'npx factory-foreman approve slice 1', [ 'approve', 'slice', '1' ] ], [ 'pnpm exec factory-foreman slice merge 2', [ 'slice', 'merge', '2' ] ], [ 'factory-foreman slice tests --replace 3', [ 'slice', 'tests', '--replace', '3' ] ] ]) {
+    for (const [ cmd, words ] of [ [ 'npx factory-foreman approve slice 1', [ 'approve', 'slice', '1' ] ], [ 'pnpm exec factory-foreman slice merge 2', [ 'slice', 'merge', '2' ] ], [ 'factory-foreman slice tests --replace 3', [ 'slice', 'tests', '--replace', '3' ] ], [ 'factory-foreman note --keep 3f9a1c2e 4', [ 'note', '--keep', '3f9a1c2e', '4' ] ] ]) {
       assert.equal(codex(cmd, { tool_use_id: `exec-${words.at(-1)}0` }), null, cmd)
       assert.equal(request(cmd), null, cmd)
       assert.equal(open().find((t) => t.toolUse === `exec-${words.at(-1)}0`)?.asked, true, cmd)

@@ -1,4 +1,4 @@
-// PreToolUse guard: an agent's shell may not approve, merge a slice, review or merge a pull request, or post a record; a
+// PreToolUse guard: an agent's shell may not approve, keep a note as the person's, merge a slice, review or merge a pull request, or post a record; a
 // person does those in their own terminal. Reads the hook payload on stdin and denies (see decide). Zero deps. It stops honest mistakes, not determined ones.
 import { chatDecision, editedPaths, factoryRepo, quote, ranDirectly, touchesOwnSettings, touchesPlugins } from './approve-ask.mjs'
 const SKIP = new Set([ 'env', 'command', 'exec', 'nohup', 'time', 'sudo', 'xargs', 'builtin', 'nice', 'timeout', 'watch', 'stdbuf', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}', '--' ])
@@ -65,7 +65,7 @@ export function verdict(command, depth = 0, { gh = true } = {}) { // gh false: f
     if (name === 'eval') nested.push(t.slice(1).join(' '))
     const isCli = name === 'factory-foreman' || /^cli\.m?js$/.test(name)
     const [ sub, next ] = isCli ? args(t.slice(1)) : []
-    if (sub === 'approve') return `factory-foreman ${sub} is for a person in their own terminal.`
+    if (sub === 'approve') return `factory-foreman ${sub} is for a person in their own terminal.`; const keeps = sub === 'note' && t.slice(1, t.includes('--') ? t.indexOf('--') : undefined).find((w) => /^--(keep|edit)(=|$)/.test(w)); if (keeps) return `factory-foreman note ${keeps.replace(/=.*/, '')} is for a person in their own terminal.` // keeping or editing a note makes it the person's (D83); after a bare -- it's text
     if (sub === 'slice' && (next === 'merge' || (next === 'tests' && t.some((w) => /^--replace(=|$)/.test(w))))) return `factory-foreman slice ${next === 'merge' ? 'merge' : 'tests --replace'} is for a person in their own terminal.`
     if (name !== 'gh') continue
     const [ group, action, path ] = args(t.slice(1))
