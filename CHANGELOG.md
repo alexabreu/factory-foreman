@@ -4,6 +4,8 @@ What changed for you in each version, newest first. Decision ids (D76) point to 
 
 ## Unreleased
 
+## 0.1.0-alpha.15 (15 Dec 2026)
+
 - The approval prompt leads with what you're approving, in plain words: "You're approving the Shape (v1) for
   #7 “…”:", each criterion or slice with its ids (and a slice's number) in brackets, then who posted it and the
   issue link. A slice
