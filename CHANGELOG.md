@@ -4,6 +4,11 @@ What changed for you in each version, newest first. Decision ids (D76) point to 
 
 ## Unreleased
 
+- The approval prompt leads with what you're approving, in plain words: "You're approving the Shape (v1) for
+  #7 "…":", each criterion or slice with its ids in brackets, then who posted it and the issue link. A slice
+  approval names the slice and its issue first, then its PR, commit, iteration and CI. In Claude Code the prompt
+  ends "Allow approves it as you, under your GitHub login. Deny leaves it unapproved."
+
 ## 0.1.0-alpha.14 (15 Dec 2026)
 
 - Each decision says why it was made and what else was considered, a sentence or two each, not how (D80).

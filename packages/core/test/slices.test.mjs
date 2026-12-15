@@ -652,7 +652,8 @@ test('chat approval: the hook\'s describe run writes a one-shot ticket; the allo
   // The describe run checks everything, writes a ticket, and says what would happen.
   const described = ok(await hook.run('approve', 'slice', '1', '--ask-ticket', 'toolu_1'))
   const { summary, nonce } = JSON.parse(described.out)
-  assert.match(summary, /Slice 1 of #7: #\d+ at [0-9a-f]{7}, iteration 1, CI green .*has the App merge it into factory-foreman\/7/)
+  // Plain context first (which slice of which issue, in words), then the PR's details, then what Allow does.
+  assert.match(summary, /^You're approving slice 1 of #7 "Issue 7": Counter\nPR #\d+ at commit [0-9a-f]{7}, iteration 1, CI green \(1 check\(s\)\)\. Read its diff and evidence first\.\nApproving has the App merge it into factory-foreman\/7 once CI is green\.\nApprove slice 1 as @ana\?$/)
   assert.match(nonce, /^[a-f0-9]{32}$/)
   // The ticket keeps the words the hooks read from the command, so a Codex PermissionRequest can find it.
   assert.deepEqual(JSON.parse(readFileSync(join(asks, `${nonce}.json`), 'utf8')).argv, plain('factory-foreman approve slice 1', lex))

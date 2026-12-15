@@ -274,9 +274,11 @@ test('in a Claude Code chat, approve and slice merge ask the person instead of r
     assert.equal(asked.code, 0)
     const out = JSON.parse(asked.stdout).hookSpecificOutput
     assert.equal(out.permissionDecision, 'ask')
-    assert.match(out.permissionDecisionReason, /^Approve Design v2 on #1\n\nAllow confirms it as you/)
+    assert.match(out.permissionDecisionReason, /^Approve Design v2 on #1\n\nAllow approves it as you, under your GitHub login\. Deny leaves it unapproved\.$/)
     assert.deepEqual(out.updatedInput, { command: `FACTORY_FOREMAN_ASK=${'a'.repeat(32)} ${join(bin, 'factory-foreman')} approve design v2 --issue 1`, description: 'd' })
-    assert.equal(JSON.parse(claude('factory-foreman slice merge 1').stdout).hookSpecificOutput.permissionDecision, 'ask')
+    const mergeAsk = JSON.parse(claude('factory-foreman slice merge 1').stdout).hookSpecificOutput
+    assert.equal(mergeAsk.permissionDecision, 'ask')
+    assert.match(mergeAsk.permissionDecisionReason, /\n\nAllow confirms it as you: it's posted under your GitHub login\. Deny leaves it undone\.$/)
     // Modes that wouldn't ask, chained commands, Codex, and hand-made tickets are refused.
     assert.match(claude('factory-foreman approve design v2', { permission_mode: 'bypassPermissions' }).stderr, /In bypassPermissions mode Claude Code wouldn't ask you/)
     assert.match(claude('factory-foreman approve design v2', { permission_mode: 'dontAsk' }).stderr, /dontAsk/)
@@ -301,10 +303,10 @@ test('in a Claude Code chat, approve and slice merge ask the person instead of r
     assert.match(claude('factory-foreman approve design v2 --ask-ticket x').stderr, /approval tickets, its installed plugin and the person's own settings are not the agent's to touch/)
     assert.match(claude('FACTORY_FOREMAN_ASK=abc factory-foreman approve design v2').stderr, /approval tickets, its installed plugin and the person's own settings are not the agent's to touch/)
     // A command carrying a live ticket is asked about again, never let through on its own.
-    writeFileSync(join(asks, `${'b'.repeat(32)}.json`), JSON.stringify({ summary: 'Approve Design v2 on #1' }))
+    writeFileSync(join(asks, `${'b'.repeat(32)}.json`), JSON.stringify({ summary: 'Approve Design v2 on #1', argv: [ 'approve', 'design', 'v2' ] }))
     const again = JSON.parse(claude(`FACTORY_FOREMAN_ASK=${'b'.repeat(32)} factory-foreman approve design v2`).stdout).hookSpecificOutput
     assert.equal(again.permissionDecision, 'ask')
-    assert.match(again.permissionDecisionReason, /^Approve Design v2 on #1\n/)
+    assert.match(again.permissionDecisionReason, /^Approve Design v2 on #1\n\nAllow approves it as you, under your GitHub login\. Deny leaves it unapproved\.$/)
     assert.equal(again.updatedInput, undefined)
     assert.match(claude(`FACTORY_FOREMAN_ASK=${'b'.repeat(32)} factory-foreman approve design v2; gh pr merge 5`).stderr, /one plain command/)
     assert.match(claude(`FACTORY_FOREMAN_ASK=${'b'.repeat(32)} factory-foreman approve design v2`, { permission_mode: 'bypassPermissions' }).stderr, /wouldn't ask you/)
