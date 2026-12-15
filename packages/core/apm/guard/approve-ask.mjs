@@ -66,9 +66,10 @@ const installed = () => configDirs().some((d) => PLUGIN_ROOT.startsWith(join(res
 // A shell command that changes something under an app's plugins folder: any
 // mention of one together with a command that writes. Reads are fine.
 const WRITES = /(^|[\s;&|(`])(rm|mv|cp|ln|sed\s+-i|perl\s+-p?i|tee|chmod|chown|install|rsync|truncate|dd|curl|wget|git|unzip|tar|patch|python3?|node|cat\s*>)\b|>/
-// An issue's notes log (.factory-foreman/<n>/log.jsonl) is the CLI's to write, so a note is confirmed only through it (D83).
-const LOG = /(^|\/)\.factory-foreman\/[^/]+\/log\.jsonl$/
-export const touchesLog = (command) => /log\.jsonl/.test(command) && WRITES.test(command)
+// An issue's notes log (.factory-foreman/<n>/log.jsonl, in any case, for case-insensitive disks) is the CLI's to write (D83).
+// Like the rest of the guard, it stops honest mistakes; the receipts are what a confirmation is checked against.
+const LOG = /(^|\/)\.factory-foreman\/[^/]+\/log\.jsonl$/i
+export const touchesLog = (command) => /log\.jsonl/i.test(command) && WRITES.test(command)
 export const touchesPlugins = (command) => /(\.claude|\.codex|CLAUDE_CONFIG_DIR|CODEX_HOME)/.test(command) && /plugins/.test(command) && WRITES.test(command)
 export function findCli() {
   const cli = join(PLUGIN_ROOT, 'bin', 'factory-foreman')

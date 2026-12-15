@@ -126,28 +126,29 @@ export const unconfirmedLabel = (e) => (e.proposed ? proposedLabel(e) : 'unconfi
 // appends an op ({ "op": "keep", "id": … }) that readLog applies in order.
 export const newId = () => randomBytes(4).toString('hex')
 
-// From D83 on, a log opens with this line, written by the CLI. After it, a
-// note counts as confirmed only when the person's confirmation backs it: a
-// keep or edit op (or a drop of a kept note) that names a receipt the CLI kept
-// where the agent can't write, matching it exactly. A decision line that says
-// it's confirmed doesn't count; a question may. Lines before it are an older
-// log's, read as they were written, so notes confirmed before D83 still post.
-const CHECKED = 'd83'
+// From D83 on, a note counts as confirmed only when the person's confirmation
+// backs it: a keep or edit op (or a drop of a kept note) naming a receipt the
+// CLI kept beside the approval tickets, for this op, this login, and the
+// note's exact text, why and what was considered as they were shown. So a
+// replayed op, or a note rewritten after it was kept, doesn't count. A note
+// the agent proposed, or any written since D83, is held to that whatever else
+// the file says; one written before, by the old rules, still posts as it was.
+// Like approvals, this guards against honest mistakes: an agent that sets out
+// to forge files under the person's own account isn't stopped here.
+const D83 = Date.parse('2026-12-15T00:00:00Z')
+const legacy = (e) => e.proposed !== true && Date.parse(e.at) < D83
 export function appendLog(dir, entry) {
-  const file = join(dir, 'log.jsonl')
-  const head = existsSync(file) ? readFileSync(file, 'utf8') : ''
-  const marker = head.split('\n').some((line) => { try { return JSON.parse(line)?.op === CHECKED } catch { return false } }) ? '' : `${JSON.stringify({ op: CHECKED })}\n`
-  appendFileSync(file, `${marker}${JSON.stringify(entry)}\n`)
+  appendFileSync(join(dir, 'log.jsonl'), `${JSON.stringify(entry)}\n`)
 }
 
-// The text, why and what was considered an op sets, as the receipt digests it.
-const NOTE_FIELDS = [ 'text', ...CONTEXT ]
-export const changeOf = (item) => Object.fromEntries(NOTE_FIELDS.filter((f) => typeof item?.[f] === 'string').map((f) => [ f, item[f] ]))
-export const changeDigest = (item) => digest(JSON.stringify(changeOf(item)))
-// Whether the person's receipt backs this op: same op, note, login and change.
-const backed = (env, item) => {
+// The text, why and what was considered an op sets.
+export const changeOf = (item) => Object.fromEntries([ 'text', ...CONTEXT ].filter((f) => typeof item?.[f] === 'string').map((f) => [ f, item[f] ]))
+// A note's identity and words, as the person was shown them and the receipt binds them.
+export const noteDigest = (e) => digest(JSON.stringify([ e.id, e.kind, e.text ?? '', e.why ?? '', e.considered ?? '' ]))
+// Whether the person's receipt backs this op on a note that, after it, reads as `after`.
+const backed = (env, item, after) => {
   const r = readReceipt(env, item.receipt)
-  return Boolean(r && r.op === item.op && r.by === item.by && typeof item.by === 'string' && r.changes && r.changes[item.id] === changeDigest(item))
+  return Boolean(r && r.op === item.op && typeof item.by === 'string' && r.by === item.by && r.notes && r.notes[item.id] === noteDigest(after))
 }
 
 export function readLog(dir, { includeDropped = false, env = process.env } = {}) {
@@ -155,7 +156,6 @@ export function readLog(dir, { includeDropped = false, env = process.env } = {})
   if (!existsSync(file)) return []
   const entries = []
   const byId = new Map()
-  let checked = false
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     if (!line) continue
     let item
@@ -165,32 +165,33 @@ export function readLog(dir, { includeDropped = false, env = process.env } = {})
       continue
     }
     if (!item || typeof item !== 'object') continue
-    if (item.op === CHECKED) { checked = true; continue }
     if (item.op) {
       const target = byId.get(item.id)
       if (!target) continue
-      const person = !checked || backed(env, item)
+      const old = legacy(target)
       if (item.op === 'keep' || item.op === 'edit') {
-        if (!person) continue
         // Either may carry the text, why or what was considered as the person saw them.
         const text = typeof item.text === 'string' && item.text.trim() ? item.text.trim() : null
         const fields = CONTEXT.filter((f) => typeof item[f] === 'string')
-        if (text) target.text = text
-        for (const f of fields) target[f] = summary(item[f])
-        // Before D83 an edit that changed nothing kept nothing; since, every backed one is the person's.
-        if (checked || item.op === 'keep' || text || fields.length) target.confirmed = true
+        const after = { ...target, ...(text ? { text } : {}), ...Object.fromEntries(fields.map((f) => [ f, summary(item[f]) ])) }
+        const person = backed(env, item, after)
+        if (!person && !old) continue
+        Object.assign(target, after)
+        // Before D83 an edit that changed nothing kept nothing; a backed one is the person's either way.
+        if (person || item.op === 'keep' || text || fields.length) target.confirmed = true
         // Credited to whoever confirmed it (D83): their GitHub login.
-        if (checked) target.confirmedBy = item.by
+        if (person) target.confirmedBy = item.by
       }
       // Dropping a note the person kept is theirs too.
-      else if (item.op === 'drop') { if (!target.confirmed || person) target.dropped = true }
+      else if (item.op === 'drop') { if (!target.confirmed || old || backed(env, item, target)) target.dropped = true }
       // Left for the person by a checkpoint, then posted by a later one.
       else if (item.op === 'defer') target.deferred = true
       else if (item.op === 'posted') target.posted = true
       continue
     }
     const entry = { ...item }
-    if (checked && entry.confirmed === true && entry.kind !== 'question') entry.confirmed = false
+    // Only a question, or a note from before D83, is confirmed by its own line.
+    if (entry.confirmed === true && entry.kind !== 'question' && !legacy(entry)) entry.confirmed = false
     entries.push(entry)
     if (typeof entry.id === 'string') byId.set(entry.id, entry)
   }

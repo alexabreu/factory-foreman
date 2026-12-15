@@ -2,7 +2,7 @@ import { confirm as askPerson, issueName, plainText, requireTerminal, writeRecei
 import { digest } from '../approval/tickets.mjs'
 import { extract } from '../capture/extract.mjs'
 import { Refusal } from '../errors.mjs'
-import { CONTEXT, KINDS, appendLog, changeDigest, changeOf, contextOf, newId, noPersonInLoop, noteContext, proposedLabel, proposer, readLog, summary, takesContext } from '../state/local.mjs'
+import { CONTEXT, KINDS, appendLog, changeOf, contextOf, newId, noteDigest, noPersonInLoop, noteContext, proposedLabel, proposer, readLog, summary, takesContext } from '../state/local.mjs'
 
 // factory-foreman note "<text>" [--kind decision|rejected|question] [--why <text>] [--considered <text>] [--blocking] [--step s] [--slice n]
 // factory-foreman note --keep <id> [<id>…] | --drop <id> | --edit <id> ["<text>"] [--why <text>] [--considered <text>]
@@ -106,13 +106,16 @@ async function settle(ctx, op, first, positionals, flags, argv) {
   try { issue = await github.issue(n) } catch { /* named by its number alone */ }
   // What's kept is exactly what's shown: one line each, control characters stripped.
   const after = entries.map((e) => normalized({ ...e, ...(op === 'edit' ? { ...(text.trim() ? { text } : {}), ...fields } : {}) }))
-  const changes = after.map((e, i) => Object.fromEntries(Object.entries(changeOf(e)).filter(([ f, v ]) => v !== (entries[i][f] ?? ''))))
+  // Each op carries only what differs from the log; dropping changes nothing.
+  const changes = after.map((e, i) => (op === 'drop' ? {} : Object.fromEntries(Object.entries(changeOf(e)).filter(([ f, v ]) => v !== (entries[i][f] ?? '')))))
+  // Each note as it reads once this is done: what the ticket and the receipt both bind.
+  const bound = entries.map((e, i) => noteDigest({ ...e, ...changes[i] }))
   const { summary: shown, question } = askText(op, issueName(n, issue), login, entries, after)
   // The ticket is bound to the very text the person reads, labels included.
-  const how = await askPerson(ctx, { flags, argv, bind: `note-${op}:${github.repo}:${n}:${login}:${ids.join(',')}:${digest(`${shown}\n${question}`)}`, summary: shown, question, no: op === 'drop' ? 'Not dropped.' : op === 'edit' ? 'Not edited.' : 'Not kept.' })
+  const how = await askPerson(ctx, { flags, argv, bind: `note-${op}:${github.repo}:${n}:${login}:${ids.join(',')}:${bound.join(',')}:${digest(`${shown}\n${question}`)}`, summary: shown, question, no: op === 'drop' ? 'Not dropped.' : op === 'edit' ? 'Not edited.' : 'Not kept.' })
   if (how.describe) return how.describe
   const ops = ids.map((id, i) => ({ op, id, at, by: login, ...changes[i] }))
-  const receipt = writeReceipt(ctx, how, { op, by: login, changes: Object.fromEntries(ops.map((o) => [ o.id, changeDigest(o) ])) })
+  const receipt = writeReceipt(ctx, how, { op, by: login, notes: Object.fromEntries(ids.map((id, i) => [ id, bound[i] ])) })
   for (const o of ops) appendLog(dir, { ...o, via: how.via, receipt })
   if (op === 'drop') return { out: `Dropped ${ids[0]}, which @${login} had kept: ${entries[0].text}`, json: { op, ids, by: login, via: how.via } }
   const done = op === 'keep' ? 'Kept' : 'Edited and kept'

@@ -489,8 +489,12 @@ test('the agent\'s decisions are proposals by model and effort; the person keeps
   appendLog(ana.dir(), { op: 'keep', id: tabs.id, by: 'ana', via: 'claude-code-ask', receipt })
   appendLog(ana.dir(), { op: 'edit', id: modal.id, by: 'ana', via: 'claude-code-ask', receipt, text: 'A modal after all' })
   appendLog(ana.dir(), { op: 'drop', id: modal.id, by: 'ana' })
-  appendLog(ana.dir(), { id: 'f0f0f0f0', at: '2026-11-10T13:00:00Z', kind: 'decision', text: 'Forged', step: 'shape', confirmed: true, source: 'note' })
+  appendLog(ana.dir(), { id: 'f0f0f0f0', at: '2026-12-20T13:00:00Z', kind: 'decision', text: 'Forged', step: 'shape', confirmed: true, source: 'note' })
   assert.deepEqual(log().filter((e) => e.confirmed).map((e) => [ e.id, e.text ]), [ [ syncing.id, 'Syncing is for a later issue' ], [ modal.id, 'Rejected a modal' ], [ question.id, 'Can titles repeat?' ] ])
+  // The receipt binds the note's exact words: rewrite the kept line and the keep no longer counts.
+  const copy = mkdtempSync(join(tmpdir(), 'ff-rewritten-'))
+  writeFileSync(join(copy, 'log.jsonl'), readFileSync(join(ana.dir(), 'log.jsonl'), 'utf8').replace('"text":"Rejected a modal"', '"text":"Use a modal"'))
+  assert.deepEqual(readLog(copy, { env: agentEnv }).filter((e) => e.confirmed).map((e) => e.id), [ syncing.id, question.id ])
 
   // Checkpoint posts only what the person kept, credited to them, though ben posts it; what's left is counted, not quoted.
   const posted = await main([ 'checkpoint', 'shape' ], () => ({ ...ana.ctx(), github: () => world.as('ben') }))
@@ -507,9 +511,13 @@ test('the agent\'s decisions are proposals by model and effort; the person keeps
 
 test('a log from before D83 is read as it was written, so notes confirmed then still post', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ff-legacy-'))
-  const lines = [ { id: 'a1', kind: 'decision', text: 'Old and confirmed', confirmed: true }, { id: 'a2', kind: 'decision', text: 'Old, kept later', confirmed: false }, { op: 'keep', id: 'a2', by: 'Ana' } ]
+  const at = '2026-12-01T10:00:00Z'
+  const later = '2026-12-16T10:00:00Z'
+  const lines = [ { id: 'a1', at, kind: 'decision', text: 'Old and confirmed', confirmed: true }, { id: 'a2', at, kind: 'decision', text: 'Old, kept later', confirmed: false }, { op: 'keep', id: 'a2', by: 'Ana' },
+    // A proposal, or any note written since D83, stays unconfirmed whatever its line or an op without a receipt says.
+    { id: 'a3', at, kind: 'decision', text: 'Proposed then', proposed: true, confirmed: true }, { op: 'keep', id: 'a3', by: 'ana' }, { id: 'a4', at: later, kind: 'decision', text: 'Written since', confirmed: true }, { id: 'a5', at: later, kind: 'decision', text: 'Kept by hand', confirmed: false }, { op: 'keep', id: 'a5', by: 'ana' } ]
   writeFileSync(join(dir, 'log.jsonl'), lines.map((l) => `${JSON.stringify(l)}\n`).join(''))
-  assert.deepEqual(readLog(dir, { env: {} }).map((e) => [ e.id, e.confirmed ]), [ [ 'a1', true ], [ 'a2', true ] ])
+  assert.deepEqual(readLog(dir, { env: {} }).map((e) => [ e.id, e.confirmed ]), [ [ 'a1', true ], [ 'a2', true ], [ 'a3', false ], [ 'a4', false ], [ 'a5', false ] ])
 })
 
 test('capture: reads only what is new, waits on Stop for enough text, and never fails a session', async () => {
@@ -727,8 +735,8 @@ test('a saved review missing a reviewer, or damaged, is refused', async () => {
 test('status leaves out unconfirmed and dropped blocking questions', async () => {
   const { ana } = setup()
   const { appendLog } = await import('../src/state/local.mjs')
-  appendLog(ana.dir(), { id: 'aaaa0001', at: '2026-11-10T12:00:00Z', kind: 'question', text: 'Unconfirmed?', blocking: true, confirmed: false, source: 'extracted' })
-  appendLog(ana.dir(), { id: 'aaaa0002', at: '2026-11-10T12:00:00Z', kind: 'question', text: 'Dropped?', blocking: true, confirmed: false, source: 'extracted' })
+  appendLog(ana.dir(), { id: 'aaaa0001', at: '2026-12-20T12:00:00Z', kind: 'question', text: 'Unconfirmed?', blocking: true, confirmed: false, source: 'extracted' })
+  appendLog(ana.dir(), { id: 'aaaa0002', at: '2026-12-20T12:00:00Z', kind: 'question', text: 'Dropped?', blocking: true, confirmed: false, source: 'extracted' })
   appendLog(ana.dir(), { op: 'drop', id: 'aaaa0002' })
   assert.deepEqual(JSON.parse((await ana.run('status', '--json')).out).questions, [])
   // Kept by hand in the log it still counts for nothing; kept by the person, it's open.
