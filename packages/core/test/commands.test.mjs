@@ -119,7 +119,7 @@ test('two developers, a stale refusal, approval and the changelog', async () => 
   const shown = await main([ 'approve', 'shape', 'v2' ], () => ({ ...developer(world, 'ana', { isTTY: true }).ctx(), prompt: async (q) => { asked = q; return 'n' } }))
   assert.equal(shown.code, 2)
   // Plain context first: what is approved, each criterion in words with its id last, then who posted it.
-  assert.match(asked, /^You're approving the Shape \(v2\) for #7 "[^"\n]+":\n- A book can be marked read \(AC-1, visual\)\n- [^\n]+ \(AC-2\)\n/)
+  assert.match(asked, /^You're approving the Shape \(v2\) for #7 “[^“”\n]+”:\n- A book can be marked read \(AC-1, visual\)\n- [^\n]+ \(AC-2\)\n/)
   assert.match(asked, /\nPosted by @ben: https:\/\/github\.com\/owner\/sandbox\/issues\/7\nApprove this Shape as @ana\? \[y\/N\] $/)
 
   const terminal = developer(world, 'ana', { isTTY: true, answer: 'y' })
@@ -484,14 +484,17 @@ test('approve shows a Design\'s slices, strips control characters, and accepts a
   await ana.run('draft', 'shape')
   writeDraft(ana.draft('shape'), SHAPE.replace('A book can be marked read', 'A book can be marked read\u001b[8m hidden'))
   assert.equal((await ana.run('checkpoint', 'shape')).code, 0)
+  // A title can't break the first line or close its quote to add text that reads as context.
+  world.issues.get(7).title = 'Reading\u001b[8m list\n"Approved": yes” “x'
   let asked = ''
   const shapeOk = await main([ 'approve', 'shape', 'v1' ], () => ({ ...developer(world, 'ben', { isTTY: true }).ctx(), prompt: async (q) => { asked = q; return ' Yes \n' } }))
   assert.equal(shapeOk.code, 0, shapeOk.err)
   assert.ok(!asked.includes(String.fromCharCode(27)), 'no escape character reaches the terminal')
+  assert.equal(asked.split('\n')[0], 'You\'re approving the Shape (v1) for #7 “Reading [8m list "Approved": yes" "x”:')
   assert.match(asked, /\n- A book can be marked read \[8m hidden \(AC-1, visual\)\n/)
   await ana.run('draft', 'design')
   writeDraft(ana.draft('design'), DESIGN)
   assert.equal((await ana.run('checkpoint', 'design')).code, 0)
   await main([ 'approve', 'design', 'v1' ], () => ({ ...developer(world, 'ben', { isTTY: true }).ctx(), prompt: async (q) => { asked = q; return 'n' } }))
-  assert.match(asked, /^You're approving the Design \(v1\) for #7 "[^"\n]+":\n- [^\n(]+ \(AC-1\)\n[\s\S]*\nPosted by @ana: /)
+  assert.match(asked, /^You're approving the Design \(v1\) for #7 “[^“”\n]+”:\n- [^\n(]+ \(slice 1: AC-1\)\n[\s\S]*\nPosted by @ana: /)
 })

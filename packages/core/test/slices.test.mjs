@@ -649,11 +649,17 @@ test('chat approval: the hook\'s describe run writes a one-shot ticket; the allo
   const agentEnv = { CLAUDECODE: '1', FACTORY_FOREMAN_ASKS_DIR: asks, FACTORY_FOREMAN_ASK_SESSION: 's-1' }
   const inChat = (env) => { const d = developer(world, 'ana', { isTTY: false }); const base = d.ctx; d.ctx = () => ({ ...base(), env }); d.run = (...argv) => main(argv, d.ctx); return d }
   const hook = inChat(agentEnv)
+  // The titles only describe the slice: if the issue can't be read, the prompt goes without them.
+  const blind = inChat(agentEnv)
+  const sighted = blind.ctx
+  blind.ctx = () => { const c = sighted(); const g = c.github(); return { ...c, github: () => Object.assign(Object.create(Object.getPrototypeOf(g)), g, { artifacts: async () => { throw new Error('down') } }) } }
+  blind.run = (...argv) => main(argv, blind.ctx)
+  assert.match(JSON.parse(ok(await blind.run('approve', 'slice', '1', '--ask-ticket', 'toolu_0')).out).summary, /^You're approving slice 1 of #7\nPR #\d+ at commit [0-9a-f]{7}, iteration 1, CI green/)
   // The describe run checks everything, writes a ticket, and says what would happen.
   const described = ok(await hook.run('approve', 'slice', '1', '--ask-ticket', 'toolu_1'))
   const { summary, nonce } = JSON.parse(described.out)
   // Plain context first (which slice of which issue, in words), then the PR's details, then what Allow does.
-  assert.match(summary, /^You're approving slice 1 of #7 "Issue 7": Counter\nPR #\d+ at commit [0-9a-f]{7}, iteration 1, CI green \(1 check\(s\)\)\. Read its diff and evidence first\.\nApproving has the App merge it into factory-foreman\/7 once CI is green\.\nApprove slice 1 as @ana\?$/)
+  assert.match(summary, /^You're approving slice 1 of #7 “Issue 7”: Counter\nPR #\d+ at commit [0-9a-f]{7}, iteration 1, CI green \(1 check\(s\)\)\. Read its diff and evidence first\.\nApproving has the App merge it into factory-foreman\/7 once CI is green\.\nApprove slice 1 as @ana\?$/)
   assert.match(nonce, /^[a-f0-9]{32}$/)
   // The ticket keeps the words the hooks read from the command, so a Codex PermissionRequest can find it.
   assert.deepEqual(JSON.parse(readFileSync(join(asks, `${nonce}.json`), 'utf8')).argv, plain('factory-foreman approve slice 1', lex))
