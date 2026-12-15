@@ -311,7 +311,7 @@ test('an amended version opens with "Changed since vN, because …", which the n
   const base = ben.ctx
   ben.ctx = () => ({ ...base(), prompt: async (q) => { asked = q; return 'y' } })
   assert.equal((await main([ 'approve', 'shape', 'v2' ], ben.ctx)).code, 0)
-  assert.match(asked, /posted by @ana:\nChanged since v1, because Readers asked for the newest first\n {2}AC-1/)
+  assert.match(asked, /^You're approving the Shape \(v2\) for #7 “[^“”\n]+”:\nChanged since v1, because Readers asked for the newest first\n- [^\n]+ \(AC-1[,)]/)
 
   // The next draft starts from v2 without its block, and the next amendment writes its own.
   await ana.run('draft', 'shape', '--reset')

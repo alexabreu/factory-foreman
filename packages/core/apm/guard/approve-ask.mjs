@@ -77,9 +77,15 @@ export const cleanEnv = (extra) => ({ ...withoutLoaders(process.env), ...extra }
 // description: a ticket alone never approves without a person answering.
 function askAgain(payload, nonce) {
   let summary = 'a factory-foreman approval, merge or test replacement'
-  try { summary = JSON.parse(readFileSync(join(asksDir(), `${nonce}.json`), 'utf8')).summary ?? summary } catch { /* described by the command alone */ }
-  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `${summary}\n\nAllow confirms it as you: it's posted under your GitHub login. Deny leaves it undone.` } }
+  let args = null
+  try { const ticket = JSON.parse(readFileSync(join(asksDir(), `${nonce}.json`), 'utf8')); summary = ticket.summary ?? summary; args = ticket.argv } catch { /* described by the command alone */ }
+  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `${summary}\n\n${footer(args)}` } }
 }
+
+// What Allow and Deny do, after the CLI's description of what is asked.
+const footer = (args) => (Array.isArray(args) && args[0] === 'approve'
+  ? 'Allow approves it as you, under your GitHub login. Deny leaves it unapproved.'
+  : 'Allow confirms it as you: it\'s posted under your GitHub login. Deny leaves it undone.')
 
 function chatAsk(payload, args) {
   if (!/^[\w-]{1,128}$/.test(payload.tool_use_id)) return { refuse: 'The tool call id looks wrong, so the approval can\'t be tied to it.' }
@@ -91,7 +97,7 @@ function chatAsk(payload, args) {
   let said
   try { said = JSON.parse(run.stdout) } catch { return { refuse: 'factory-foreman didn\'t say what it would do, so you can\'t be asked about it.' } }
   if (!NONCE.test(said?.nonce ?? '') || typeof said.summary !== 'string') return { refuse: 'factory-foreman\'s description was malformed.' }
-  return { ask: { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `${said.summary}\n\nAllow confirms it as you: it's posted under your GitHub login. Deny leaves it undone.`, updatedInput: { ...payload.tool_input, command: `FACTORY_FOREMAN_ASK=${said.nonce} ${[ cli, ...args ].map(quote).join(' ')}` } } } }
+  return { ask: { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `${said.summary}\n\n${footer(args)}`, updatedInput: { ...payload.tool_input, command: `FACTORY_FOREMAN_ASK=${said.nonce} ${[ cli, ...args ].map(quote).join(' ')}` } } } }
 }
 
 // The chat's answer for a command, or null to leave it to the guard's own rules.

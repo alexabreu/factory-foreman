@@ -7,9 +7,14 @@ import { parseDraft } from '../steps/structure.mjs'
 import { loadSlice } from '../slices/state.mjs'
 import { ciSummary, finishMerge, mergeChecks, sliceNumber } from './slice.mjs'
 import { confirm, requireTerminal } from '../approval/ask.mjs'
-import { loadIssue, requireStep, title, today } from './common.mjs'
+import { approvedBody, loadIssue, requireStep, title, today } from './common.mjs'
 
 const WRITE = new Set([ 'admin', 'maintain', 'write' ])
+// Control characters are stripped, so the text shown is the text approved.
+const plain = (s) => String(s ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim()
+// '#7 “Its title”', or '#7' when it has none. Curly quotes in the title become
+// straight ones, so the title can't close the quote and add text that reads as context.
+const issueName = (n, issue) => { const t = plain(issue?.title).replace(/[“”]/g, '"'); return t ? `#${n} “${t}”` : `#${n}` }
 
 // factory-foreman approve <shape|design> v<N>
 // Confirmed by the person (in their chat when the harness asks them, or at
@@ -44,15 +49,14 @@ export async function approve(ctx, { positionals, flags = {}, argv = [] }) {
 
   // Show what is being approved, then ask once. The terminal checks above are
   // the protection; the question guards against approving the wrong thing.
-  // Control characters are stripped, so the text shown is the text approved.
-  const plain = (s) => String(s ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim()
+  // Plain context leads (what, then who posted it); ids and versions go in brackets or last.
   const shown = parseDraft(current.body)
-  const items = step === 'shape' ? shown.criteria.map((c) => `  ${plain(c.id)}: ${plain(c.criterion)}${c.visual ? ' (visual)' : ''}`) : shown.slices.map((s) => `  ${s.n}. ${plain(s.title)}${s.acs.length ? ` (${plain(s.acs.join(', '))})` : ''}`)
+  const items = step === 'shape' ? shown.criteria.map((c) => `- ${plain(c.criterion)} (${plain(c.id)}${c.visual ? ', visual' : ''})`) : shown.slices.map((s) => `- ${plain(s.title)} (slice ${s.n}${s.acs.length ? `: ${plain(s.acs.join(', '))}` : ''})`)
   // An amendment says why it changed what the person approved before.
   const since = info.latest.since ?? info.latest.previous
   const why = info.latest.amend && since ? [ `Changed since ${plain(since)}, because ${plain(info.latest.reason)}` ] : []
-  const summary = [ `${title(step)} ${version} on #${n}${state.issue.url ? ` (${plain(state.issue.url)})` : ''}, posted by @${plain(info.latest.author)}:`, ...why, ...(items.length ? items : [ `  ${plain(shown.lead)}` ]) ].join('\n')
-  const how = await confirm(ctx, { flags, argv, bind: `approve:${github.repo}:${n}:${step}:${version}:${info.latest.comment.id}:${info.latest.hash}:${approver}`, summary, question: `Approve ${title(step)} ${version} on #${n} as @${approver}?`, no: 'Not approved.' })
+  const summary = [ `You're approving the ${title(step)} (${version}) for ${issueName(n, state.issue)}:`, ...why, ...(items.length ? items : [ plain(shown.lead) ]), `Posted by @${plain(info.latest.author)}${state.issue.url ? `: ${plain(state.issue.url)}` : '.'}` ].join('\n')
+  const how = await confirm(ctx, { flags, argv, bind: `approve:${github.repo}:${n}:${step}:${version}:${info.latest.comment.id}:${info.latest.hash}:${approver}`, summary, question: `Approve this ${title(step)} as @${approver}?`, no: 'Not approved.' })
   if (how.describe) return how.describe
   // Someone may have checkpointed while the person was reading and typing.
   const fresh = (await loadIssue(github, n, config.approvals)).steps[step]
@@ -103,8 +107,21 @@ async function approveSlice(ctx, which, { flags, argv }) {
   if (!WRITE.has(await github.permission(approver))) throw new Refusal(`@${approver} needs write access to ${github.repo} to approve.`)
   const checks = await github.checksAt(sha)
   const ci = ciSummary(checks)
-  const summary = `Slice ${k} of #${n}: #${slice.pr} at ${short(sha)}, iteration ${iteration.k ?? slice.iterations.indexOf(iteration) + 1}, ${ci}. Read its diff and evidence first. Approving also has the App merge it into ${slice.base.branch} once CI is green.`
-  const how = await confirm(ctx, { flags, argv, bind: `slice-approval:${github.repo}:${n}:${k}:${slice.pr}:${sha}:${slice.base.branch}:${approver}`, summary, question: `Approve slice ${k} at ${short(sha)} as @${approver}?`, no: 'Not approved.' })
+  // The issue's and slice's titles (from the approved Design) say what it is before its ids.
+  // They only describe it: if they can't be read, the prompt goes without them.
+  let state = null
+  let sliceTitle = ''
+  try {
+    state = await loadIssue(github, n, config.approvals)
+    const designBody = approvedBody(state.steps.design)
+    sliceTitle = designBody ? plain(parseDraft(designBody).slices.find((s) => s.n === k)?.title) : ''
+  } catch { /* described without the titles */ }
+  const summary = [
+    `You're approving slice ${k} of ${issueName(n, state?.issue)}${sliceTitle ? `: ${sliceTitle}` : ''}`,
+    `PR #${slice.pr} at commit ${short(sha)}, iteration ${iteration.k ?? slice.iterations.indexOf(iteration) + 1}, ${ci}. Read its diff and evidence first.`,
+    `Approving has the App merge it into ${plain(slice.base.branch)} once CI is green.`,
+  ].join('\n')
+  const how = await confirm(ctx, { flags, argv, bind: `slice-approval:${github.repo}:${n}:${k}:${slice.pr}:${sha}:${slice.base.branch}:${approver}`, summary, question: `Approve slice ${k} as @${approver}?`, no: 'Not approved.' })
   if (how.describe) return how.describe
   // A push while the person was reading moves the head: approve what they saw only.
   if ((await github.pr(slice.pr)).headRefOid !== sha) throw new Refusal(`#${slice.pr} moved while you were confirming, so ${short(sha)} isn't its head any more. Read the new head and approve that.`)
