@@ -13,6 +13,26 @@ To start on an issue, run `factory-foreman start <n>`. It checks the setup, writ
 a starter config when there's none, and cuts `factory-foreman/<n>`. Show the
 person its checklist as it is: each ✗ says what they have to do.
 
+## Work it out with the person, as it happens
+
+The person and you decide together how the feature should work. They can't see
+your work, only what you say in the chat, so bring it back as it happens:
+
+- As soon as a draft section is written, show it in plain words: what someone
+  using the feature will see, and the choices you made, each with why.
+- As soon as each reviewer returns, post its findings in plain words. With each
+  one, say what you suggest and why, and when you change the draft, show the
+  change (before and after).
+- Ask about any choice a person using the feature would notice, or that changes
+  scope, and wait for the answer. Don't settle it yourself and report later.
+  Only small fixes that make a criterion testable, without changing what it
+  promises, are yours to make. List them anyway.
+- Write criteria and choices in plain words. Put ids such as AC-2 in brackets
+  after the words, never in place of them.
+
+Progress alone ("review running", "posted") isn't enough: each message should
+leave the person something to agree with, change or answer.
+
 ## Note decisions as they happen
 
 Whenever the person decides something, rules something out, or asks something
@@ -70,7 +90,7 @@ the person's behalf.
    section. In Codex it checks the pages, then refuses:
    ask the person to run the command it names in their terminal, don't edit
    the draft meanwhile, then re-read the draft it updated and carry on.
-4. Show the person the draft and settle anything they raise.
+4. Show the person the draft and settle anything they raise (see above).
 5. Have it reviewed (below).
 6. `factory-foreman checkpoint shape` posts it as the next version. It posts
    through the App's publish workflow and waits for each run, printing its
@@ -109,8 +129,9 @@ Checkpoint refuses a draft that hasn't been reviewed exactly as it is now.
    Never answer it with a subagent of your own model.
    Only in a harness without subagents, or in CI, does `factory-foreman review
    shape --headless` run every brief through the configured command instead.
-3. Each reviewer returns a JSON array of findings. Settle every one with the
-   person: `accepted` (they agree, nothing to change), `changed` (you changed
+3. Each reviewer returns a JSON array of findings. Post each reviewer's
+   findings to the person as they arrive, with your suggestion for each, and
+   settle every one with them: `accepted` (they agree, nothing to change), `changed` (you changed
    the draft) or `overruled` (with a reason the person gives).
 4. Write the settled findings to a file and save them:
 

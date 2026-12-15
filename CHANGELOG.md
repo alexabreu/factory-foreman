@@ -9,6 +9,7 @@ What changed for you in each version, newest first. Decision ids (D76) point to 
   issue link. A slice
   approval names the slice and its issue first, then its PR, commit, iteration and CI. In Claude Code the prompt
   ends "Allow approves it as you, under your GitHub login. Deny leaves it unapproved."
+- The skill has the agent work the feature out with you as it goes: it posts each draft section and each reviewer's findings in plain words as they arrive, with its suggestion and the change it made, and asks you about anything you'd notice using the feature instead of settling it alone.
 
 ## 0.1.0-alpha.14 (15 Dec 2026)
 
