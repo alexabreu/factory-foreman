@@ -4,6 +4,8 @@ What changed for you in each version, newest first. Decision ids (D76) point to 
 
 ## Unreleased
 
+## 0.1.0-alpha.14 (15 Dec 2026)
+
 - Each decision says why it was made and what else was considered, a sentence or two each, not how (D80).
   Capture asks for both, `note` takes `--why` and `--considered`, and you see and can edit both when you keep,
   edit or drop a note (`note --edit <id> --why "…"`). The Decisions table gains Why and Considered columns;
